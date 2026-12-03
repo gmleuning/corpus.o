@@ -2,7 +2,12 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.4.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+Version 0.5.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+
+## What changed in 0.5.0
+
+- **Ingest a folder** copies files from the device into the vault, recognising a source note together with the PDF it links (see [Ingest a folder](#ingest-a-folder)). This is how files get into the vault on a phone.
+- New setting: **Named PDFs folder** (default `0_Sources/0_0 RAWTEXT/_TEXT`).
 
 ## What changed in 0.4.0
 
