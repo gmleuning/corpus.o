@@ -1,6 +1,6 @@
 'use strict';
 /*
- * CORE: the writing desk, around Longform and the Pomodoro timer.
+ * corpus.o: the writing desk, around Longform and the Pomodoro timer.
  * Settings: folder locations only. Desk scripts: <scriptsFolder>/Desk Scripts/*.js.
  *
  *  Desk (main tab, opens on start): every piece with its next deadline and passes, the Massline,
@@ -23,18 +23,18 @@ const DESKTOP = !!(obsidian.Platform && obsidian.Platform.isDesktopApp);
 let cmView = null, cmState = null;
 try { cmView = require('@codemirror/view'); cmState = require('@codemirror/state'); } catch (_) {}
 
-const VIEW_PANEL = 'core-piece';
-const VIEW_TIMER = 'core-timer';
-const VIEW_DESK = 'core-desk';
-const VIEW_COMPARE = 'core-compare';
-const VIEW_FIELD = 'core-field-map';
-const VIEW_START = 'core-start';
-const VIEW_MASSLINE = 'core-massline';
-const VIEW_SUBDESK = 'core-subdesk';
-const VIEW_AREA = 'core-area';
-const VIEW_NAV = 'core-nav';
-const VIEW_TOMORROW = 'core-tomorrow';
-const VIEW_PROJECT = 'core-project-desk';
+const VIEW_PANEL = 'corpus-piece';
+const VIEW_TIMER = 'corpus-timer';
+const VIEW_DESK = 'corpus-desk';
+const VIEW_COMPARE = 'corpus-compare';
+const VIEW_FIELD = 'corpus-field-map';
+const VIEW_START = 'corpus-start';
+const VIEW_MASSLINE = 'corpus-massline';
+const VIEW_SUBDESK = 'corpus-subdesk';
+const VIEW_AREA = 'corpus-area';
+const VIEW_NAV = 'corpus-nav';
+const VIEW_TOMORROW = 'corpus-tomorrow';
+const VIEW_PROJECT = 'corpus-project-desk';
 const AREA_NAMES = { sources: 'Sources', research: 'Research', applications: 'Applications' };
 const STATE_START = '<!-- state of the article: rewritten by CORE from the piece\'s folders; write your own notes outside these markers -->';
 const STATE_END = '<!-- /state of the article -->';
@@ -655,8 +655,8 @@ function buildChangeMarks(plugin) {
   if (!cmView || !cmState) return null;
   const { ViewPlugin, Decoration } = cmView;
   const { RangeSetBuilder } = cmState;
-  const changed = Decoration.mark({ class: 'core-changed' });
-  const current = Decoration.mark({ class: 'core-errpass' });
+  const changed = Decoration.mark({ class: 'corpus-changed' });
+  const current = Decoration.mark({ class: 'corpus-errpass' });
   return ViewPlugin.fromClass(class {
     constructor(view) { this.view = view; this.decorations = Decoration.none; this.timer = null; this.ver = -1; this.compute(); }
     path() { try { const i = this.view.state.field(obsidian.editorInfoField); return i && i.file ? i.file.path : null; } catch (_) { return null; } }
@@ -694,7 +694,7 @@ class PiecePanel extends ItemView {
   getIcon() { return 'pen-tool'; }
   async onOpen() {
     this.plugin.log('panel onOpen');
-    this.contentEl.addClass('core-panel');
+    this.contentEl.addClass('corpus-panel');
     this.contentEl.setText('Piece panel: loading…');
     try { this.follow(); } catch (e) { this.plugin.log('panel follow failed: ' + (e && e.stack || e)); this.contentEl.setText('Piece panel error: ' + (e && e.message || e)); }
   }
@@ -709,20 +709,20 @@ class PiecePanel extends ItemView {
   async go(file, line) { await this.plugin.openFile(file, line); }
   async openTool(id) { if (this.piece) this.go(await this.plugin.pieces.tool(this.piece, id)); }
   section(el, title, extra) {
-    const h = el.createDiv({ cls: 'core-h' });
+    const h = el.createDiv({ cls: 'corpus-h' });
     h.createSpan({ text: title });
-    if (extra) h.createSpan({ cls: 'core-dim', text: ' ' + extra });
-    return el.createDiv({ cls: 'core-sec' });
+    if (extra) h.createSpan({ cls: 'corpus-dim', text: ' ' + extra });
+    return el.createDiv({ cls: 'corpus-sec' });
   }
 
   async render() {
     const seq = ++this.renderSeq;
     try { await this.build(seq); this.plugin.log(`panel rendered ${this.piece || '(no piece)'} seq=${seq} children=${this.contentEl.childElementCount}`); }
     catch (e) {
-      console.error('CORE panel', e);
+      console.error('corpus.o panel', e);
       this.plugin.log('panel render failed: ' + (e && e.stack || e));
       this.contentEl.empty();
-      this.contentEl.createDiv({ cls: 'core-note core-over', text: 'The piece panel hit an error: ' + (e && e.message || e) });
+      this.contentEl.createDiv({ cls: 'corpus-note corpus-over', text: 'The piece panel hit an error: ' + (e && e.message || e) });
     }
   }
 
@@ -731,8 +731,8 @@ class PiecePanel extends ItemView {
     const el = createDiv();
     const name = this.piece;
     if (!name) {
-      el.createDiv({ cls: 'core-note', text: 'Open a file inside a piece, or pick one:' });
-      const ul = el.createEl('ul', { cls: 'core-list' });
+      el.createDiv({ cls: 'corpus-note', text: 'Open a file inside a piece, or pick one:' });
+      const ul = el.createEl('ul', { cls: 'corpus-list' });
       for (const n of P.all()) { const li = ul.createEl('li', { text: n }); li.onclick = () => { this.piece = n; this.render(); }; }
       return this.swap(el, seq);
     }
@@ -740,28 +740,28 @@ class PiecePanel extends ItemView {
     const vault = this.app.vault;
     const read = async f => (f ? vault.cachedRead(f) : '');
 
-    const head = el.createDiv({ cls: 'core-head' });
-    const t = head.createDiv({ cls: 'core-title', text: m.title });
+    const head = el.createDiv({ cls: 'corpus-head' });
+    const t = head.createDiv({ cls: 'corpus-title', text: m.title });
     t.onclick = () => this.go(m.file);
     const line = [m.venue, m.status].filter(Boolean).join(' · ');
-    if (line) head.createDiv({ cls: 'core-dim', text: line });
+    if (line) head.createDiv({ cls: 'corpus-dim', text: line });
     if (m.next) {
       const n = daysUntil(m.next.date);
-      head.createDiv({ cls: 'core-dl' + (n <= 14 ? ' core-soon' : ''), text: `${m.next.what || 'deadline'} ${m.next.date} · ${n === 0 ? 'today' : n + ' days'}` });
+      head.createDiv({ cls: 'corpus-dl' + (n <= 14 ? ' corpus-soon' : ''), text: `${m.next.what || 'deadline'} ${m.next.date} · ${n === 0 ? 'today' : n + ' days'}` });
     } else if (m.deadlines.length) {
       const last = m.deadlines[m.deadlines.length - 1];
-      head.createDiv({ cls: 'core-dl core-over', text: `${last.what || 'deadline'} ${last.date} · ${-daysUntil(last.date)} days past` });
+      head.createDiv({ cls: 'corpus-dl corpus-over', text: `${last.what || 'deadline'} ${last.date} · ${-daysUntil(last.date)} days past` });
     }
     const draft = P.draftFile(name);
-    const dr = head.createDiv({ cls: 'core-draft' });
+    const dr = head.createDiv({ cls: 'corpus-draft' });
     if (draft) { const a = dr.createEl('a', { text: draft.basename }); a.onclick = () => this.go(draft); }
-    else dr.createSpan({ cls: 'core-dim', text: m.draft ? `draft not found: ${m.draft}` : 'no draft set on the desk page' });
-    head.createDiv({ cls: 'core-dim core-small', text: `reader pass: ${m.passes.reader || 'not yet'} · error pass: ${m.passes.error || 'not yet'}` });
+    else dr.createSpan({ cls: 'corpus-dim', text: m.draft ? `draft not found: ${m.draft}` : 'no draft set on the desk page' });
+    head.createDiv({ cls: 'corpus-dim corpus-small', text: `reader pass: ${m.passes.reader || 'not yet'} · error pass: ${m.passes.error || 'not yet'}` });
 
-    const tools = el.createDiv({ cls: 'core-tools' });
+    const tools = el.createDiv({ cls: 'corpus-tools' });
     for (const tl of TOOLS) {
       const exists = !!P.file(name, tl.file);
-      const b = tools.createEl('button', { text: tl.name, cls: exists ? '' : 'core-missing' });
+      const b = tools.createEl('button', { text: tl.name, cls: exists ? '' : 'corpus-missing' });
       b.title = exists ? tl.file : `${tl.file} (made from its template when opened)`;
       b.onclick = () => this.openTool(tl.id);
     }
@@ -774,27 +774,27 @@ class PiecePanel extends ItemView {
     if (this.showBrief) {
       const sec = this.section(el, 'Brief');
       const src = briefT.replace(/<!--[\s\S]*?-->/g, '').replace(/^#\s+Brief\s*\n/, '');
-      if (src.trim()) await MarkdownRenderer.render(this.app, src, sec.createDiv({ cls: 'core-brief' }), P.base(name) + '/Brief.md', this);
-      else sec.createDiv({ cls: 'core-dim', text: 'No brief yet.' });
+      if (src.trim()) await MarkdownRenderer.render(this.app, src, sec.createDiv({ cls: 'corpus-brief' }), P.base(name) + '/Brief.md', this);
+      else sec.createDiv({ cls: 'corpus-dim', text: 'No brief yet.' });
     }
 
     const pos = currentPosition(posT);
     const psec = this.section(el, 'Position');
-    if (pos) { const d = psec.createDiv({ cls: 'core-pos', text: pos.text }); d.onclick = () => this.go(P.file(name, 'Position.md'), pos.line); }
-    else psec.createDiv({ cls: 'core-dim', text: 'No position sentence yet.' });
+    if (pos) { const d = psec.createDiv({ cls: 'corpus-pos', text: pos.text }); d.onclick = () => this.go(P.file(name, 'Position.md'), pos.line); }
+    else psec.createDiv({ cls: 'corpus-dim', text: 'No position sentence yet.' });
 
     const cons = parseConcepts(conT);
     if (cons.length) {
       const cs = this.section(el, 'Concepts', draft ? `in ${draft.basename}` : '(no draft to count in)');
-      const tbl = cs.createEl('table', { cls: 'core-concepts' });
+      const tbl = cs.createEl('table', { cls: 'corpus-concepts' });
       for (const c of cons) {
         const n = draft ? countTerm(draftT, c.term) : null;
-        const flag = n === null ? '' : (c.kind === 'argument' && n === 0) ? 'core-absent' : (c.kind === 'working' && n >= HIGH_COUNT) ? 'core-high' : '';
+        const flag = n === null ? '' : (c.kind === 'argument' && n === 0) ? 'corpus-absent' : (c.kind === 'working' && n >= HIGH_COUNT) ? 'corpus-high' : '';
         const tr = tbl.createEl('tr', { cls: flag });
-        tr.title = flag === 'core-absent' ? 'In the argument, but not in the draft' : flag === 'core-high' ? `Marked working, but used ${n} times` : (c.gloss || '');
+        tr.title = flag === 'corpus-absent' ? 'In the argument, but not in the draft' : flag === 'corpus-high' ? `Marked working, but used ${n} times` : (c.gloss || '');
         tr.createEl('td', { text: c.term });
-        tr.createEl('td', { cls: 'core-kind', text: c.kind === 'working' ? 'w' : 'a' });
-        tr.createEl('td', { cls: 'core-n', text: n === null ? '' : String(n) });
+        tr.createEl('td', { cls: 'corpus-kind', text: c.kind === 'working' ? 'w' : 'a' });
+        tr.createEl('td', { cls: 'corpus-n', text: n === null ? '' : String(n) });
         tr.onclick = () => this.go(P.file(name, 'Concepts.md'), c.line);
       }
     }
@@ -802,10 +802,10 @@ class PiecePanel extends ItemView {
     const list = (title, file, items) => {
       if (!items.length) return;
       const sec = this.section(el, title, String(items.length));
-      const ul = sec.createEl('ul', { cls: 'core-list' });
+      const ul = sec.createEl('ul', { cls: 'corpus-list' });
       for (const it of items) {
         const li = ul.createEl('li', { text: it.text });
-        if (it.sub) li.createSpan({ cls: 'core-dim', text: ' · ' + it.sub });
+        if (it.sub) li.createSpan({ cls: 'corpus-dim', text: ' · ' + it.sub });
         li.title = it.text;
         li.onclick = () => this.go(it.file || file, it.line);
       }
@@ -836,18 +836,18 @@ class PiecePanel extends ItemView {
     if (srcs.length) {
       const noted = srcs.filter(s => s.noted).sort((a, b) => b.marks - a.marks || a.file.basename.localeCompare(b.file.basename));
       const ss = this.section(el, 'Sources', `${srcs.length}, ${noted.length} with notes`);
-      const ul = ss.createEl('ul', { cls: 'core-list' });
+      const ul = ss.createEl('ul', { cls: 'corpus-list' });
       const shown = this.showAllSources ? [...noted, ...srcs.filter(s => !s.noted).sort((a, b) => a.file.basename.localeCompare(b.file.basename))] : noted.slice(0, 25);
       for (const s of shown) {
         const li = ul.createEl('li');
-        li.createSpan({ text: s.file.basename, cls: s.noted ? '' : 'core-dim' });
-        if (s.shared) li.createSpan({ cls: 'core-dim', text: ' (shared)' });
-        if (s.marks) li.createSpan({ cls: 'core-n', text: ' ' + s.marks });
+        li.createSpan({ text: s.file.basename, cls: s.noted ? '' : 'corpus-dim' });
+        if (s.shared) li.createSpan({ cls: 'corpus-dim', text: ' (shared)' });
+        if (s.marks) li.createSpan({ cls: 'corpus-n', text: ' ' + s.marks });
         li.title = s.file.path;
         li.onclick = () => this.go(s.file);
       }
       if (srcs.length > Math.min(noted.length, 25)) {
-        const b = ss.createEl('a', { cls: 'core-more', text: this.showAllSources ? 'only those with notes' : `show all ${srcs.length}` });
+        const b = ss.createEl('a', { cls: 'corpus-more', text: this.showAllSources ? 'only those with notes' : `show all ${srcs.length}` });
         b.onclick = () => { this.showAllSources = !this.showAllSources; this.render(); };
       }
     }
@@ -860,25 +860,25 @@ class PiecePanel extends ItemView {
 function dots() { return null; }
 function yellowLinks(el, links) {
   links = links.filter(Boolean);
-  const p = el.createDiv({ cls: 'core-yellow' });
+  const p = el.createDiv({ cls: 'corpus-yellow' });
   links.forEach(([t, fn], i) => { if (i) p.appendText(' | '); const a = p.createEl('a', { text: t }); a.onclick = fn; });
   return p;
 }
 function sideBox(el, title) {
-  el.createDiv({ cls: 'core-side-h', text: title });
-  return el.createDiv({ cls: 'core-box' });
+  el.createDiv({ cls: 'corpus-side-h', text: title });
+  return el.createDiv({ cls: 'corpus-box' });
 }
 function boxItem(box, title, sub, onclick) {
-  const it = box.createDiv({ cls: 'core-box-item' + (onclick ? ' core-click' : '') });
-  it.createDiv({ cls: 'core-box-title', text: title });
-  if (sub) it.createDiv({ cls: 'core-box-sub', text: sub });
+  const it = box.createDiv({ cls: 'corpus-box-item' + (onclick ? ' corpus-click' : '') });
+  it.createDiv({ cls: 'corpus-box-title', text: title });
+  if (sub) it.createDiv({ cls: 'corpus-box-sub', text: sub });
   if (onclick) it.onclick = onclick;
   return it;
 }
 const unlink = t => String(t).replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (a, b, c) => c || b.split('/').pop());
 const dueText = (m) => {
-  if (m.next) { const n = daysUntil(m.next.date); return { cls: n <= 14 ? 'core-soon' : '', text: `${m.next.what || 'deadline'} ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`} (${m.next.date.slice(5)})` }; }
-  if (m.deadlines.length) { const l = m.deadlines[m.deadlines.length - 1]; return { cls: 'core-over', text: `${l.what || 'deadline'} ${-daysUntil(l.date)} days ago (${l.date.slice(5)})` }; }
+  if (m.next) { const n = daysUntil(m.next.date); return { cls: n <= 14 ? 'corpus-soon' : '', text: `${m.next.what || 'deadline'} ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`} (${m.next.date.slice(5)})` }; }
+  if (m.deadlines.length) { const l = m.deadlines[m.deadlines.length - 1]; return { cls: 'corpus-over', text: `${l.what || 'deadline'} ${-daysUntil(l.date)} days ago (${l.date.slice(5)})` }; }
   return { cls: '', text: 'no deadline' };
 };
 
@@ -903,17 +903,17 @@ async function miniCalendar(view, root, opts) {
   const work = plugin.activityDays(opts.prefix || '');
   const byDay = new Map();
   for (const it of items) { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); }
-  const box = root.createDiv({ cls: 'core-box core-cal-box' });
-  const h = box.createDiv({ cls: 'core-cal-h' });
+  const box = root.createDiv({ cls: 'corpus-box corpus-cal-box' });
+  const h = box.createDiv({ cls: 'corpus-cal-h' });
   const prev = h.createEl('a', { text: '‹' }); prev.onclick = () => { view.month = new Date(view.month.getFullYear(), view.month.getMonth() - 1, 1); view.render(); };
   h.createSpan({ text: `${MONTH_NAMES[view.month.getMonth()]} ${view.month.getFullYear()}` });
   const next = h.createEl('a', { text: '›' }); next.onclick = () => { view.month = new Date(view.month.getFullYear(), view.month.getMonth() + 1, 1); view.render(); };
-  const grid = box.createDiv({ cls: 'core-mcal' });
-  for (const d of ['M', 'T', 'W', 'T', 'F', 'S', 'S']) grid.createDiv({ cls: 'core-mcal-dow', text: d });
+  const grid = box.createDiv({ cls: 'corpus-mcal' });
+  for (const d of ['M', 'T', 'W', 'T', 'F', 'S', 'S']) grid.createDiv({ cls: 'corpus-mcal-dow', text: d });
   const first = view.month, start = addDays(first, -((first.getDay() + 6) % 7)), today = day();
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i), iso = day(d), list = byDay.get(iso) || [], n = work.get(iso) || 0;
-    const c = grid.createDiv({ cls: 'core-mcal-day' + (d.getMonth() !== first.getMonth() ? ' core-out' : '') + (iso === today ? ' core-mcal-today' : '') + (tintLevel(n) ? ' core-work' + tintLevel(n) : '') + (list.length ? ' core-has-dl' : '') });
+    const c = grid.createDiv({ cls: 'corpus-mcal-day' + (d.getMonth() !== first.getMonth() ? ' corpus-out' : '') + (iso === today ? ' corpus-mcal-today' : '') + (tintLevel(n) ? ' corpus-work' + tintLevel(n) : '') + (list.length ? ' corpus-has-dl' : '') });
     c.createSpan({ text: String(d.getDate()) });
     const tip = list.map(x => x.label);
     if (n) tip.push(`${n} file${n === 1 ? '' : 's'} changed`);
@@ -921,11 +921,11 @@ async function miniCalendar(view, root, opts) {
     if (list.length) c.onclick = () => list[0].open && list[0].open();
   }
   const soon = items.filter(x => x.date >= today).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
-  const ag = box.createDiv({ cls: 'core-agenda' });
-  if (!soon.length) ag.createDiv({ cls: 'core-box-sub', text: opts.empty || 'No upcoming deadlines.' });
+  const ag = box.createDiv({ cls: 'corpus-agenda' });
+  if (!soon.length) ag.createDiv({ cls: 'corpus-box-sub', text: opts.empty || 'No upcoming deadlines.' });
   for (const it of soon) {
-    const r = ag.createDiv({ cls: 'core-agenda-row core-click' });
-    r.createSpan({ cls: 'core-agenda-d', text: it.date.slice(5) });
+    const r = ag.createDiv({ cls: 'corpus-agenda-row corpus-click' });
+    r.createSpan({ cls: 'corpus-agenda-d', text: it.date.slice(5) });
     r.createSpan({ text: ' ' + it.short });
     r.onclick = () => it.open && it.open();
   }
@@ -938,34 +938,34 @@ async function bigCalendar(view, root, opts = {}) {
   const work = plugin.activityDays(opts.prefix || '');
   const byDay = new Map();
   for (const it of items) { if (!byDay.has(it.date)) byDay.set(it.date, []); byDay.get(it.date).push(it); }
-  const h = root.createDiv({ cls: 'core-bcal-h' });
+  const h = root.createDiv({ cls: 'corpus-bcal-h' });
   const prev = h.createEl('a', { text: '‹' }); prev.onclick = () => { view.month = new Date(view.month.getFullYear(), view.month.getMonth() - 1, 1); view.render(); };
-  h.createSpan({ cls: 'core-bcal-title', text: `${MONTH_NAMES[view.month.getMonth()]} ${view.month.getFullYear()}` });
+  h.createSpan({ cls: 'corpus-bcal-title', text: `${MONTH_NAMES[view.month.getMonth()]} ${view.month.getFullYear()}` });
   const next = h.createEl('a', { text: '›' }); next.onclick = () => { view.month = new Date(view.month.getFullYear(), view.month.getMonth() + 1, 1); view.render(); };
-  const now = h.createEl('a', { cls: 'core-grey-link', text: 'this month' }); now.onclick = () => { const t = todayDate(); view.month = new Date(t.getFullYear(), t.getMonth(), 1); view.render(); };
-  const grid = root.createDiv({ cls: 'core-bcal' });
-  for (const d of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) grid.createDiv({ cls: 'core-bcal-dow', text: d });
+  const now = h.createEl('a', { cls: 'corpus-grey-link', text: 'this month' }); now.onclick = () => { const t = todayDate(); view.month = new Date(t.getFullYear(), t.getMonth(), 1); view.render(); };
+  const grid = root.createDiv({ cls: 'corpus-bcal' });
+  for (const d of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) grid.createDiv({ cls: 'corpus-bcal-dow', text: d });
   const first = view.month, start = addDays(first, -((first.getDay() + 6) % 7)), today = day();
   const last = new Date(first.getFullYear(), first.getMonth() + 1, 0);
   const weeks = Math.ceil((((first.getDay() + 6) % 7) + last.getDate()) / 7);
   const rank = { deadline: 0, application: 1, cadre: 2, task: 3 };
   for (let i = 0; i < weeks * 7; i++) {
     const d = addDays(start, i), iso = day(d), list = byDay.get(iso) || [], n = work.get(iso) || 0;
-    const c = grid.createDiv({ cls: 'core-bcal-day' + (d.getMonth() !== first.getMonth() ? ' core-out' : '') + (iso === today ? ' core-bcal-today' : '') + (tintLevel(n) ? ' core-work' + tintLevel(n) : '') });
+    const c = grid.createDiv({ cls: 'corpus-bcal-day' + (d.getMonth() !== first.getMonth() ? ' corpus-out' : '') + (iso === today ? ' corpus-bcal-today' : '') + (tintLevel(n) ? ' corpus-work' + tintLevel(n) : '') });
     if (n) c.title = `${n} file${n === 1 ? '' : 's'} changed`;
-    c.createDiv({ cls: 'core-bcal-n', text: String(d.getDate()) });
+    c.createDiv({ cls: 'corpus-bcal-n', text: String(d.getDate()) });
     const shown = list.filter(x => x.kind !== 'session').sort((a, b) => (rank[a.kind] || 9) - (rank[b.kind] || 9));
-    if (shown.length) c.createDiv({ cls: 'core-bcal-count', text: String(shown.length) });
+    if (shown.length) c.createDiv({ cls: 'corpus-bcal-count', text: String(shown.length) });
     if (shown.length) c.title = shown.map(x => x.label).join('\n') + (n ? `\n${n} file${n === 1 ? '' : 's'} changed` : '');
     const KEEP = 2, cut = shown.length > KEEP + 1 ? KEEP : shown.length;
     shown.forEach((it, k) => {
-      const e = c.createDiv({ cls: 'core-bcal-it core-bcal-' + it.kind + (k >= cut ? ' core-bcal-extra' : ''), text: it.short });
+      const e = c.createDiv({ cls: 'corpus-bcal-it corpus-bcal-' + it.kind + (k >= cut ? ' corpus-bcal-extra' : ''), text: it.short });
       e.title = it.label;
       e.onclick = ev => { ev.stopPropagation(); it.open && it.open(); };
     });
     if (cut < shown.length) {
-      const more = c.createDiv({ cls: 'core-bcal-more', text: `${shown.length - cut} more` });
-      more.onclick = ev => { ev.stopPropagation(); const on = c.classList.toggle('core-bcal-open'); more.setText(on ? 'fewer' : `${shown.length - cut} more`); };
+      const more = c.createDiv({ cls: 'corpus-bcal-more', text: `${shown.length - cut} more` });
+      more.onclick = ev => { ev.stopPropagation(); const on = c.classList.toggle('corpus-bcal-open'); more.setText(on ? 'fewer' : `${shown.length - cut} more`); };
     }
   }
 }
@@ -973,12 +973,12 @@ async function bigCalendar(view, root, opts = {}) {
 /** The black bar across the top of every desk: ghost wordmark, Desk, Massline, a Scripts menu and Help. */
 function topBar(view, el, here) {
   const plugin = view.plugin;
-  const bar = el.createDiv({ cls: 'core-bar' });
-  const ghost = bar.createDiv({ cls: 'core-bar-ghost' });
-  for (const ch of 'CORE') ghost.createSpan({ text: ch });
-  const left = bar.createDiv({ cls: 'core-bar-nav' });
-  left.createDiv({ cls: 'core-bar-logo', text: '▤', attr: { title: 'Desk' } }).onclick = () => plugin.openDesk();
-  const link = (id, t, fn) => { const a = left.createEl('a', { cls: 'core-bar-link' + (id === here ? ' core-on' : ''), text: t }); a.onclick = fn; return a; };
+  const bar = el.createDiv({ cls: 'corpus-bar' });
+  const ghost = bar.createDiv({ cls: 'corpus-bar-ghost' });
+  for (const ch of 'corpus.o') ghost.createSpan({ text: ch });
+  const left = bar.createDiv({ cls: 'corpus-bar-nav' });
+  left.createDiv({ cls: 'corpus-bar-logo', text: '▤', attr: { title: 'Desk' } }).onclick = () => plugin.openDesk();
+  const link = (id, t, fn) => { const a = left.createEl('a', { cls: 'corpus-bar-link' + (id === here ? ' corpus-on' : ''), text: t }); a.onclick = fn; return a; };
   link('desk', 'Desk', () => plugin.openDesk());
   link('massline', 'Massline', () => plugin.openMassline(true));
   link('tomorrow', 'Tomorrow', () => plugin.openTomorrow());
@@ -993,9 +993,9 @@ function topBar(view, el, here) {
   link('help', 'Help', () => new HelpModal(view.app, plugin, view.piece || null).open());
   link('ask', 'Ask', async () => { try { new Notice(await plugin.askClaude(view), 8000); } catch (e) { plugin.log('ask claude failed: ' + (e && e.stack || e)); new Notice('Ask Claude failed: ' + (e && e.message || e)); } });
   link('tweak', 'Tweak', async () => { try { new Notice(await plugin.tweak(), 6000); } catch (e) { plugin.log('tweak failed: ' + (e && e.stack || e)); new Notice('Tweak failed: ' + (e && e.message || e)); } });
-  const right = bar.createDiv({ cls: 'core-bar-right' });
-  right.createEl('a', { cls: 'core-bar-link', text: 'Field map' }).onclick = () => plugin.openView(VIEW_FIELD);
-  right.createEl('a', { cls: 'core-bar-link', text: 'Panel' }).onclick = () => plugin.showPanel(true);
+  const right = bar.createDiv({ cls: 'corpus-bar-right' });
+  right.createEl('a', { cls: 'corpus-bar-link', text: 'Field map' }).onclick = () => plugin.openView(VIEW_FIELD);
+  right.createEl('a', { cls: 'corpus-bar-link', text: 'Panel' }).onclick = () => plugin.showPanel(true);
   return bar;
 }
 
@@ -1003,12 +1003,12 @@ function topBar(view, el, here) {
 class HelpModal extends Modal {
   constructor(app, plugin, piece) { super(app); this.plugin = plugin; this.piece = piece; }
   onOpen() {
-    this.modalEl.addClass('core-help');
+    this.modalEl.addClass('corpus-help');
     this.titleEl.setText('Help: what are you struggling with?');
     const c = this.contentEl;
-    const ta = c.createEl('textarea', { cls: 'core-help-in', attr: { placeholder: 'Say it plainly: what you are trying to do, and where it sticks.' } });
+    const ta = c.createEl('textarea', { cls: 'corpus-help-in', attr: { placeholder: 'Say it plainly: what you are trying to do, and where it sticks.' } });
     setTimeout(() => ta.focus(), 30);
-    const row = c.createDiv({ cls: 'core-help-row' });
+    const row = c.createDiv({ cls: 'corpus-help-row' });
     const go = row.createEl('button', { cls: 'mod-cta', text: 'Make the prompt' });
     this.out = c.createDiv();
     go.setText('Open in Claude');
@@ -1016,8 +1016,8 @@ class HelpModal extends Modal {
       if (!ta.value.trim()) return;
       const prompt = await this.plugin.helpPrompt(ta.value.trim(), this.piece);
       this.out.empty();
-      const o = this.out.createEl('textarea', { cls: 'core-help-out' }); o.value = prompt; o.readOnly = true;
-      this.out.createDiv({ cls: 'core-box-sub', text: await this.plugin.toClaude(prompt) });
+      const o = this.out.createEl('textarea', { cls: 'corpus-help-out' }); o.value = prompt; o.readOnly = true;
+      this.out.createDiv({ cls: 'corpus-box-sub', text: await this.plugin.toClaude(prompt) });
     };
   }
   onClose() { this.contentEl.empty(); }
@@ -1037,8 +1037,8 @@ class LinkModal extends Modal {
   onOpen() {
     this.titleEl.setText(unlink(this.text));
     const c = this.contentEl;
-    c.createDiv({ cls: 'core-box-sub', text: 'This entry doesn\'t lead anywhere yet. Where should a click on it go from now on? A project opens a draft note on the desk you choose, to turn into tasks with an LLM.' });
-    const row = c.createDiv({ cls: 'core-help-row' });
+    c.createDiv({ cls: 'corpus-box-sub', text: 'This entry doesn\'t lead anywhere yet. Where should a click on it go from now on? A project opens a draft note on the desk you choose, to turn into tasks with an LLM.' });
+    const row = c.createDiv({ cls: 'corpus-help-row' });
     const f = row.createEl('button', { text: 'A file…' });
     f.onclick = () => { this.close(); new FileSuggest(this.app, async file => { await this.plugin.setEntryLink(this.text, { type: 'file', path: file.path }); this.plugin.openFile(file, null, 'tab'); }).open(); };
     const d = row.createEl('button', { text: 'A desk…' });
@@ -1072,12 +1072,12 @@ class DeskView extends ItemView {
   getIcon() { return 'layout-dashboard'; }
   async onOpen() {
     const c = this.contentEl;
-    c.empty(); c.addClass('core-desk'); c.addClass('core-aaa');
+    c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa');
     topBar(this, c, 'desk');
-    const page = c.createDiv({ cls: 'core-page core-page-wide' });
-    const cols = page.createDiv({ cls: 'core-thirds' });
-    this.mainEl = cols.createDiv({ cls: 'core-third-cadre' });
-    this.sideEl = cols.createDiv({ cls: 'core-third-desks' });
+    const page = c.createDiv({ cls: 'corpus-page corpus-page-wide' });
+    const cols = page.createDiv({ cls: 'corpus-thirds' });
+    this.mainEl = cols.createDiv({ cls: 'corpus-third-cadre' });
+    this.sideEl = cols.createDiv({ cls: 'corpus-third-desks' });
     this.errEl = page.createDiv();
     this.render();
   }
@@ -1085,13 +1085,13 @@ class DeskView extends ItemView {
     const seq = ++this.renderSeq;
     if (!this.mainEl) return;
     try { this.errEl.empty(); this.errEl.className = ''; await this.build(seq); }
-    catch (e) { console.error('CORE desk', e); this.plugin.log('desk render failed: ' + (e && e.stack || e)); this.errEl.setText('The desk hit an error: ' + (e && e.message || e)); this.errEl.className = 'core-note'; }
+    catch (e) { console.error('corpus.o desk', e); this.plugin.log('desk render failed: ' + (e && e.stack || e)); this.errEl.setText('The desk hit an error: ' + (e && e.message || e)); this.errEl.className = 'corpus-note'; }
   }
   async build(seq) {
     const plugin = this.plugin, P = plugin.pieces;
     // ---- left: the cadre
     const left = createDiv();
-    const head = left.createDiv({ cls: 'core-col-h core-click' });
+    const head = left.createDiv({ cls: 'corpus-col-h corpus-click' });
     head.createSpan({ text: 'Cadre' });
     head.title = 'Open the Massline';
     head.onclick = () => plugin.openMassline(true);
@@ -1101,36 +1101,36 @@ class DeskView extends ItemView {
     const key = t => t.text.toLowerCase();
     const rows = tasks.filter(t => t.cadre && !t.done).map((t, i) => ({ t, i, at: (ml[key(t)] && ml[key(t)].t) || 0, how: ml[key(t)] && ml[key(t)].how }));
     rows.sort((a, b) => b.at - a.at || a.i - b.i);
-    if (!plugin.massline.file()) left.createDiv({ cls: 'core-note', text: `Massline file not found: ${plugin.settings.masslineFile}` });
-    else if (!rows.length) left.createDiv({ cls: 'core-note', text: 'The cadre is empty.' });
+    if (!plugin.massline.file()) left.createDiv({ cls: 'corpus-note', text: `Massline file not found: ${plugin.settings.masslineFile}` });
+    else if (!rows.length) left.createDiv({ cls: 'corpus-note', text: 'The cadre is empty.' });
     const apps = plugin.applications();
     for (const r of rows) {
       const target = plugin.targetOf(r.t.text, apps);
-      const e = left.createDiv({ cls: 'core-entry core-click' });
-      e.createDiv({ cls: 'core-entry-title', text: unlink(r.t.text) });
+      const e = left.createDiv({ cls: 'corpus-entry corpus-click' });
+      e.createDiv({ cls: 'corpus-entry-title', text: unlink(r.t.text) });
       const meta = [target.label || 'not linked yet', r.t.due ? 'due ' + whenOf(r.t) + ` (${daysUntil(r.t.due) >= 0 ? 'in ' + daysUntil(r.t.due) + ' days' : -daysUntil(r.t.due) + ' days ago'})` : '', r.at ? `${r.how || 'touched'} ${agoText(r.at)}` : ''].filter(Boolean).join(' · ');
-      const md = e.createDiv({ cls: 'core-entry-d', text: meta });
+      const md = e.createDiv({ cls: 'corpus-entry-d', text: meta });
       const lk = ((plugin.settings.touch && plugin.settings.touch.links) || {})[String(r.t.text).toLowerCase()];
       const pf = lk && lk.type === 'project' ? this.app.vault.getAbstractFileByPath(lk.path) : null;
       if (pf instanceof TFile && !plugin.projectFolder(pf)) {
-        const mk = md.createEl('a', { cls: 'core-grey-link core-make-desk', text: 'make desk' });
+        const mk = md.createEl('a', { cls: 'corpus-grey-link corpus-make-desk', text: 'make desk' });
         mk.addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); plugin.makeProjectDesk(pf); }, true);
       }
       e.onclick = () => target.label ? target.open() : new LinkModal(this.app, plugin, r.t.text).open();
     }
-    left.createDiv({ cls: 'core-col-foot', text: `${rows.length} of 10` });
+    left.createDiv({ cls: 'corpus-col-foot', text: `${rows.length} of 10` });
     if (seq !== this.renderSeq) return;
     // ---- right: the yellow links, the write arrow, then the calendar (the desks are in the left sidebar panel)
     const right = createDiv();
     const yl = yellowLinks(right, [['new piece', () => plugin.newPiece()], ...(DESKTOP ? [['review', () => plugin.runScriptNamed('review')], ['new sources', () => plugin.runScriptNamed('source')], ['backup', () => plugin.backup()]] : [])]);
     if (DESKTOP) yl.lastElementChild.title = plugin.settings.lastBackup ? 'Last backup ' + bkWhen(plugin.settings.lastBackup) : 'Not backed up yet';
-    right.createDiv({ cls: 'core-rule' });
-    const play = right.createDiv({ cls: 'core-play' });
-    play.createDiv({ cls: 'core-play-tri', text: '▶' });
-    const w = play.createEl('a', { cls: 'core-yellow-a', text: 'write!' });
+    right.createDiv({ cls: 'corpus-rule' });
+    const play = right.createDiv({ cls: 'corpus-play' });
+    play.createDiv({ cls: 'corpus-play-tri', text: '▶' });
+    const w = play.createEl('a', { cls: 'corpus-yellow-a', text: 'write!' });
     w.title = 'A freewrite in the piece you most recently worked on';
     play.onclick = () => { const j = plugin.currentJag(); j ? plugin.freewrite(j) : plugin.openStart('write'); };
-    right.createDiv({ cls: 'core-rule' });
+    right.createDiv({ cls: 'corpus-rule' });
     await bigCalendar(this, right, { prefix: '' });
     if (seq !== this.renderSeq) return;
     this.mainEl.empty(); this.mainEl.appendChild(left);
@@ -1141,8 +1141,8 @@ class DeskView extends ItemView {
 /** Buttons for the start pages a desk offers: What next?, Write, Read — each scoped to that desk. */
 function startButtons(view, el, pages, scope) {
   const names = { next: 'What next?', write: 'Write', read: 'Read' };
-  const row = el.createDiv({ cls: 'core-btns core-start-btns' });
-  for (const p of pages) { const b = row.createEl('button', { cls: 'core-btn core-btn-start', text: names[p] }); b.onclick = () => view.plugin.openStart(p, scope); }
+  const row = el.createDiv({ cls: 'corpus-btns corpus-start-btns' });
+  for (const p of pages) { const b = row.createEl('button', { cls: 'corpus-btn corpus-btn-start', text: names[p] }); b.onclick = () => view.plugin.openStart(p, scope); }
   return row;
 }
 
@@ -1155,27 +1155,27 @@ class AreaDeskView extends ItemView {
   getState() { return { area: this.area }; }
   async setState(s, r) { if (s && s.area) this.area = s.area; this.leaf.updateHeader && this.leaf.updateHeader(); await this.render(); return super.setState(s, r); }
   async onOpen() {
-    const c = this.contentEl; c.empty(); c.addClass('core-desk'); c.addClass('core-aaa');
+    const c = this.contentEl; c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa');
     topBar(this, c, '');
-    const page = c.createDiv({ cls: 'core-page' });
+    const page = c.createDiv({ cls: 'corpus-page' });
     this.headEl = page.createDiv();
-    const cols = page.createDiv({ cls: 'core-halves' });
-    this.mainEl = cols.createDiv({ cls: 'core-half' });
-    this.sideEl = cols.createDiv({ cls: 'core-half' });
+    const cols = page.createDiv({ cls: 'corpus-halves' });
+    this.mainEl = cols.createDiv({ cls: 'corpus-half' });
+    this.sideEl = cols.createDiv({ cls: 'corpus-half' });
     this.render();
   }
   async render() {
     const seq = ++this.renderSeq;
     if (!this.mainEl || !this.area) return;
     try { await this.build(seq); }
-    catch (e) { this.plugin.log('area desk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'core-note', text: 'This desk hit an error: ' + (e && e.message || e) }); }
+    catch (e) { this.plugin.log('area desk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'corpus-note', text: 'This desk hit an error: ' + (e && e.message || e) }); }
   }
   entry(el, title, by, d, onclick) {
-    const e = el.createDiv({ cls: 'core-entry core-click' });
-    const t = e.createDiv({ cls: 'core-entry-t' });
-    t.createSpan({ cls: 'core-entry-title', text: title });
-    if (by) t.createSpan({ cls: 'core-entry-by', text: ' ' + by });
-    if (d) e.createDiv({ cls: 'core-entry-d', text: d });
+    const e = el.createDiv({ cls: 'corpus-entry corpus-click' });
+    const t = e.createDiv({ cls: 'corpus-entry-t' });
+    t.createSpan({ cls: 'corpus-entry-title', text: title });
+    if (by) t.createSpan({ cls: 'corpus-entry-by', text: ' ' + by });
+    if (d) e.createDiv({ cls: 'corpus-entry-d', text: d });
     e.onclick = onclick;
     return e;
   }
@@ -1185,16 +1185,16 @@ class AreaDeskView extends ItemView {
     const art = Array.isArray(fm.Article) ? fm.Article : fm.Article ? [fm.Article] : [];
     const e = this.entry(el, f.basename, by || '', [agoText(f.stat.mtime), art.length ? art.join(', ') : ''].filter(Boolean).join(' · '), () => plugin.openFile(f, null, 'tab'));
     if (plugin.pdfOf(f)) {
-      const a = e.createEl('a', { cls: 'core-grey-link core-side-by-side', text: 'annotate side by side' });
+      const a = e.createEl('a', { cls: 'corpus-grey-link corpus-side-by-side', text: 'annotate side by side' });
       a.onclick = ev => { ev.stopPropagation(); plugin.annotate(f); };
     }
   }
   folderButtons(el, path, onClick) {
     const root = this.app.vault.getAbstractFileByPath(normalizePath(path));
-    const btns = el.createDiv({ cls: 'core-btns' });
+    const btns = el.createDiv({ cls: 'corpus-btns' });
     for (const c of (root && root.children || []).filter(c => c.children && !c.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) {
       let count = 0; obsidian.Vault.recurseChildren(c, f => { if (f instanceof TFile && f.extension === 'md') count++; });
-      const b = btns.createEl('button', { cls: 'core-btn', text: `${c.name}  ${count}` });
+      const b = btns.createEl('button', { cls: 'corpus-btn', text: `${c.name}  ${count}` });
       b.onclick = () => onClick ? onClick(c) : this.plugin.reveal(c);
     }
   }
@@ -1202,49 +1202,49 @@ class AreaDeskView extends ItemView {
     const pre = normalizePath(prefix) + '/';
     const draft = f => { const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter; return fm && fm.type === 'project-draft'; };
     const files = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(pre) && !(skip && skip(f)) && !draft(f)).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, n);
-    if (!files.length) el.createDiv({ cls: 'core-note', text: 'Nothing yet.' });
+    if (!files.length) el.createDiv({ cls: 'corpus-note', text: 'Nothing yet.' });
     for (const f of files) this.noteEntry(el, f, f.parent.path.slice(pre.length));
   }
   async build(seq) {
     const plugin = this.plugin, S = plugin.settings, v = this.app.vault, P = plugin.pieces;
     const head = createDiv(), left = createDiv(), right = createDiv();
     const [kind, arg] = this.area.split(':');
-    const back = head.createEl('a', { cls: 'core-grey-link', text: kind === 'research' && arg ? '← Research' : kind === 'article' ? `← ${plainName(arg)}` : '← desk' });
+    const back = head.createEl('a', { cls: 'corpus-grey-link', text: kind === 'research' && arg ? '← Research' : kind === 'article' ? `← ${plainName(arg)}` : '← desk' });
     back.onclick = () => kind === 'research' && arg ? plugin.openAreaDesk('research') : kind === 'article' ? plugin.openSubdesk(arg) : plugin.openDesk();
-    head.createDiv({ cls: 'core-sub-title', text: plugin.deskName(this.area) });
+    head.createDiv({ cls: 'corpus-sub-title', text: plugin.deskName(this.area) });
 
     const deskId = kind === 'research' ? (arg ? 'research:' + arg : 'research') : kind;
     if (['sources', 'research', 'applications'].includes(kind)) projectsSection(this, left, deskId);
     if (kind === 'sources') {
       startButtons(this, head, ['next'], { kind: 'sources' });
       const fixes = plugin.sourceFixes();
-      left.createDiv({ cls: 'core-col-h', text: `To fix · ${fixes.tray.length + fixes.xdate.length + fixes.xpub.length}` });
-      left.createDiv({ cls: 'core-sub-h', text: `New notes to sort into Research · ${fixes.tray.length}` });
+      left.createDiv({ cls: 'corpus-col-h', text: `To fix · ${fixes.tray.length + fixes.xdate.length + fixes.xpub.length}` });
+      left.createDiv({ cls: 'corpus-sub-h', text: `New notes to sort into Research · ${fixes.tray.length}` });
       for (const f of fixes.tray) this.noteEntry(left, f, '');
-      left.createDiv({ cls: 'core-sub-h', text: `Missing a date (xdate) · ${fixes.xdate.length}` });
+      left.createDiv({ cls: 'corpus-sub-h', text: `Missing a date (xdate) · ${fixes.xdate.length}` });
       for (const f of fixes.xdate.slice(0, 40)) this.noteEntry(left, f, f.parent.path);
-      if (fixes.xdate.length > 40) left.createDiv({ cls: 'core-col-foot', text: `and ${fixes.xdate.length - 40} more` });
-      left.createDiv({ cls: 'core-sub-h', text: `Article missing its journal (xpub) · ${fixes.xpub.length}` });
+      if (fixes.xdate.length > 40) left.createDiv({ cls: 'corpus-col-foot', text: `and ${fixes.xdate.length - 40} more` });
+      left.createDiv({ cls: 'corpus-sub-h', text: `Article missing its journal (xpub) · ${fixes.xpub.length}` });
       for (const f of fixes.xpub.slice(0, 40)) this.noteEntry(left, f, f.parent.path);
-      if (fixes.xpub.length > 40) left.createDiv({ cls: 'core-col-foot', text: `and ${fixes.xpub.length - 40} more` });
-      right.createDiv({ cls: 'core-sub-h', text: `RAWPDF · ${fixes.raw.length} PDFs waiting` });
-      if (DESKTOP) { const rb = right.createDiv({ cls: 'core-btns' });
-      const go = rb.createEl('button', { cls: 'core-btn', text: 'New sources' }); go.onclick = () => plugin.runScriptNamed('source'); }
-      right.createDiv({ cls: 'core-sub-h', text: 'Folders' });
+      if (fixes.xpub.length > 40) left.createDiv({ cls: 'corpus-col-foot', text: `and ${fixes.xpub.length - 40} more` });
+      right.createDiv({ cls: 'corpus-sub-h', text: `RAWPDF · ${fixes.raw.length} PDFs waiting` });
+      if (DESKTOP) { const rb = right.createDiv({ cls: 'corpus-btns' });
+      const go = rb.createEl('button', { cls: 'corpus-btn', text: 'New sources' }); go.onclick = () => plugin.runScriptNamed('source'); }
+      right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
       this.folderButtons(right, S.sourcesFolder);
     } else if (kind === 'research' && !arg) {
       startButtons(this, head, ['next', 'read'], { kind: 'research' });
-      left.createDiv({ cls: 'core-col-h', text: 'Recently changed' });
+      left.createDiv({ cls: 'corpus-col-h', text: 'Recently changed' });
       this.recent(left, S.researchFolder, 30);
-      right.createDiv({ cls: 'core-sub-h', text: 'Research desks' });
+      right.createDiv({ cls: 'corpus-sub-h', text: 'Research desks' });
       this.folderButtons(right, S.researchFolder, c => plugin.openAreaDesk('research:' + c.name));
     } else if (kind === 'research') {
       const dir = normalizePath(`${S.researchFolder}/${arg}`);
       startButtons(this, head, ['next', 'read'], { kind: 'research', folder: arg });
       const notes = v.getMarkdownFiles().filter(f => f.path.startsWith(dir + '/')).sort((a, b) => b.stat.mtime - a.stat.mtime);
-      left.createDiv({ cls: 'core-col-h', text: `${arg} · ${notes.length}` });
+      left.createDiv({ cls: 'corpus-col-h', text: `${arg} · ${notes.length}` });
       for (const f of notes.slice(0, 80)) this.noteEntry(left, f, f.parent.path.slice(dir.length + 1));
-      if (notes.length > 80) left.createDiv({ cls: 'core-col-foot', text: `and ${notes.length - 80} more in the folder` });
+      if (notes.length > 80) left.createDiv({ cls: 'corpus-col-foot', text: `and ${notes.length - 80} more in the folder` });
       // which articles draw on this folder
       const counts = new Map();
       for (const n of P.all()) {
@@ -1252,42 +1252,42 @@ class AreaDeskView extends ItemView {
         const k = notes.filter(f => { const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {}; const a = Array.isArray(fm.Article) ? fm.Article : fm.Article ? [fm.Article] : []; return a.some(x => keys.includes(String(x).toLowerCase())); }).length;
         if (k) counts.set(n, k);
       }
-      right.createDiv({ cls: 'core-sub-h', text: 'Articles drawing on this folder' });
-      const ab = right.createDiv({ cls: 'core-btns' });
-      if (!counts.size) right.createDiv({ cls: 'core-note', text: 'No note here names an article in its Article property.' });
-      for (const [n, k] of [...counts].sort((a, b) => b[1] - a[1])) { const b = ab.createEl('button', { cls: 'core-btn', text: `${plainName(n)}  ${k}` }); b.onclick = () => plugin.openAreaDesk('article:' + n); }
-      right.createDiv({ cls: 'core-sub-h', text: 'Other research desks' });
+      right.createDiv({ cls: 'corpus-sub-h', text: 'Articles drawing on this folder' });
+      const ab = right.createDiv({ cls: 'corpus-btns' });
+      if (!counts.size) right.createDiv({ cls: 'corpus-note', text: 'No note here names an article in its Article property.' });
+      for (const [n, k] of [...counts].sort((a, b) => b[1] - a[1])) { const b = ab.createEl('button', { cls: 'corpus-btn', text: `${plainName(n)}  ${k}` }); b.onclick = () => plugin.openAreaDesk('article:' + n); }
+      right.createDiv({ cls: 'corpus-sub-h', text: 'Other research desks' });
       this.folderButtons(right, S.researchFolder, c => plugin.openAreaDesk('research:' + c.name));
     } else if (kind === 'article') {
       const n = arg;
       const srcs = (await P.sources(n)).filter(s => s.shared);
       const byFolder = new Map();
       for (const s of srcs) { const k = s.file.parent.path.replace(normalizePath(S.researchFolder) + '/', ''); if (!byFolder.has(k)) byFolder.set(k, []); byFolder.get(k).push(s); }
-      left.createDiv({ cls: 'core-col-h', text: `${srcs.length} notes name ${plainName(n)}` });
+      left.createDiv({ cls: 'corpus-col-h', text: `${srcs.length} notes name ${plainName(n)}` });
       for (const [k, list] of [...byFolder].sort((a, b) => b[1].length - a[1].length)) {
-        left.createDiv({ cls: 'core-sub-h', text: `${k} · ${list.length}` });
+        left.createDiv({ cls: 'corpus-sub-h', text: `${k} · ${list.length}` });
         for (const s of list.sort((a, b) => b.file.stat.mtime - a.file.stat.mtime)) this.noteEntry(left, s.file, '');
       }
       startButtons(this, head, ['read'], { kind: 'piece', name: n });
-      right.createDiv({ cls: 'core-sub-h', text: 'By folder' });
-      const rb = right.createDiv({ cls: 'core-btns' });
+      right.createDiv({ cls: 'corpus-sub-h', text: 'By folder' });
+      const rb = right.createDiv({ cls: 'corpus-btns' });
       for (const [k, list] of [...byFolder].sort((a, b) => b[1].length - a[1].length)) {
         const folder = k.split('/')[0];
-        const b = rb.createEl('button', { cls: 'core-btn', text: `${k}  ${list.length}` });
+        const b = rb.createEl('button', { cls: 'corpus-btn', text: `${k}  ${list.length}` });
         b.onclick = () => this.app.vault.getAbstractFileByPath(normalizePath(`${S.researchFolder}/${folder}`)) ? plugin.openAreaDesk('research:' + folder) : null;
       }
     } else if (kind === 'applications') {
       const apps = plugin.applications();
       const open = apps.filter(a => !a.finished).sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'));
-      left.createDiv({ cls: 'core-col-h', text: `Open · ${open.length}` });
+      left.createDiv({ cls: 'corpus-col-h', text: `Open · ${open.length}` });
       for (const a of open) {
         const dd = a.deadline ? `${a.deadline} (${daysUntil(a.deadline) >= 0 ? 'in ' + daysUntil(a.deadline) + ' days' : -daysUntil(a.deadline) + ' days ago'})` : 'no deadline';
         this.entry(left, a.institution, a.folder, [dd, a.status, a.position].filter(Boolean).join(' · '), () => plugin.openFile(a.file, null, 'tab'));
       }
-      left.createDiv({ cls: 'core-col-foot', text: `${apps.filter(a => a.finished).length} finished` });
+      left.createDiv({ cls: 'corpus-col-foot', text: `${apps.filter(a => a.finished).length} finished` });
       const items = open.filter(a => a.deadline).map(a => ({ date: a.deadline, kind: 'application', short: a.institution, label: `${a.institution}: ${a.position || 'application'}`, open: () => plugin.openFile(a.file, null, 'tab') }));
       await bigCalendar(this, right, { items, prefix: S.applicationsFolder });
-      right.createDiv({ cls: 'core-sub-h', text: 'Folders' });
+      right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
       this.folderButtons(right, S.applicationsFolder);
     }
     if (seq !== this.renderSeq) return;
@@ -1298,7 +1298,7 @@ class AreaDeskView extends ItemView {
 }
 
 // ================================================================ projects: a complex of tasks on a desk, kept in _Dome/_Projects
-const PROJECT_BLOCK = 'core-project';
+const PROJECT_BLOCK = 'corpus-project';
 /** "- [ ] `2026-12-10` task" (the date may also stand bare, or be absent) */
 function projectTasks(text) {
   const out = [];
@@ -1316,26 +1316,26 @@ function projectTasks(text) {
 /** A project on a desk, shown at the top of the desk's left column. */
 function projectEntry(view, el, p) {
   const plugin = view.plugin;
-  const e = el.createDiv({ cls: 'core-entry core-click core-project' });
-  const t = e.createDiv({ cls: 'core-entry-t' });
-  t.createSpan({ cls: 'core-entry-title', text: p.title });
+  const e = el.createDiv({ cls: 'corpus-entry corpus-click corpus-project' });
+  const t = e.createDiv({ cls: 'corpus-entry-t' });
+  t.createSpan({ cls: 'corpus-entry-title', text: p.title });
   const open = p.tasks.filter(x => !x.done);
   const done = p.tasks.length - open.length;
-  t.createSpan({ cls: 'core-entry-by', text: ` ${done} of ${p.tasks.length} done` });
+  t.createSpan({ cls: 'corpus-entry-by', text: ` ${done} of ${p.tasks.length} done` });
   const next = open.filter(x => x.due).sort((a, b) => a.due.localeCompare(b.due))[0] || open[0];
   const facts = [p.deadline ? `deadline ${p.deadline} (${daysUntil(p.deadline) >= 0 ? 'in ' + daysUntil(p.deadline) + ' days' : -daysUntil(p.deadline) + ' days ago'})` : '', next ? `next: ${next.text}${next.due ? ' · ' + next.due : ''}` : (p.tasks.length ? 'all tasks done' : 'no tasks yet')].filter(Boolean).join(' · ');
-  e.createDiv({ cls: 'core-entry-d', text: facts });
-  if (!p.hasDesk) { const mk = t.createEl('a', { cls: 'core-grey-link core-make-desk', text: 'make desk' }); mk.addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); plugin.log('make desk link clicked'); plugin.makeProjectDesk(p.file); }, true); }
+  e.createDiv({ cls: 'corpus-entry-d', text: facts });
+  if (!p.hasDesk) { const mk = t.createEl('a', { cls: 'corpus-grey-link corpus-make-desk', text: 'make desk' }); mk.addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); plugin.log('make desk link clicked'); plugin.makeProjectDesk(p.file); }, true); }
   e.onclick = () => plugin.openProject(p.file);
 }
 function projectsSection(view, el, deskId) {
   const plugin = view.plugin;
   const list = plugin.projects().filter(p => p.desk === deskId && p.status !== 'done');
-  const h = el.createDiv({ cls: 'core-col-h core-projects-h' });
+  const h = el.createDiv({ cls: 'corpus-col-h corpus-projects-h' });
   h.createSpan({ text: 'Projects' });
-  const add = h.createEl('a', { cls: 'core-grey-link', text: '+ new project' });
+  const add = h.createEl('a', { cls: 'corpus-grey-link', text: '+ new project' });
   add.onclick = ev => { ev.stopPropagation(); new AskModal(view.app, 'New project', 'What is the project? (a short name)', '', v => v && plugin.startProject(v, deskId)).open(); };
-  if (!list.length) el.createDiv({ cls: 'core-note', text: 'No projects on this desk.' });
+  if (!list.length) el.createDiv({ cls: 'corpus-note', text: 'No projects on this desk.' });
   for (const p of list.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'))) projectEntry(view, el, p);
 }
 
@@ -1412,19 +1412,19 @@ class ProjectDeskView extends ItemView {
   file() { const f = this.app.vault.getAbstractFileByPath(this.path || ''); return f instanceof TFile ? f : null; }
   project() { const f = this.file(); return f ? this.plugin.projects().find(p => p.file === f) : null; }
   async onOpen() {
-    const c = this.contentEl; c.empty(); c.addClass('core-desk'); c.addClass('core-aaa'); c.addClass('core-projdesk');
+    const c = this.contentEl; c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa'); c.addClass('corpus-projdesk');
     topBar(this, c, '');
-    const page = c.createDiv({ cls: 'core-page' });
-    const cols = page.createDiv({ cls: 'core-cols' });
-    this.mainEl = cols.createDiv({ cls: 'core-main' });
-    this.sideEl = cols.createDiv({ cls: 'core-side' });
+    const page = c.createDiv({ cls: 'corpus-page' });
+    const cols = page.createDiv({ cls: 'corpus-cols' });
+    this.mainEl = cols.createDiv({ cls: 'corpus-main' });
+    this.sideEl = cols.createDiv({ cls: 'corpus-side' });
     this.render();
   }
   async render() {
     const seq = ++this.renderSeq;
     if (!this.mainEl || !this.path) return;
     try { await this.build(seq); }
-    catch (e) { this.plugin.log('project desk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'core-note core-over', text: 'This desk hit an error: ' + (e && e.message || e) }); }
+    catch (e) { this.plugin.log('project desk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'corpus-note corpus-over', text: 'This desk hit an error: ' + (e && e.message || e) }); }
   }
   async edit(fn) {
     const f = this.file(); if (!f) return;
@@ -1441,11 +1441,11 @@ class ProjectDeskView extends ItemView {
     });
   }
   taskRow(el, t) {
-    const row = el.createDiv({ cls: 'core-next-row core-task-row' + (t.done ? ' core-done' : '') });
+    const row = el.createDiv({ cls: 'corpus-next-row corpus-task-row' + (t.done ? ' corpus-done' : '') });
     const cb = row.createEl('input', { type: 'checkbox' }); cb.checked = t.done;
     cb.onchange = () => this.atTask(t, l => l.replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]'));
-    const sp = row.createSpan({ cls: 'core-task-text' }); this.plugin.linkText(sp, t.text);
-    const di = row.createEl('input', { type: 'date', cls: 'core-task-date' }); di.value = t.due || '';
+    const sp = row.createSpan({ cls: 'corpus-task-text' }); this.plugin.linkText(sp, t.text);
+    const di = row.createEl('input', { type: 'date', cls: 'corpus-task-date' }); di.value = t.due || '';
     di.title = 'Change the date';
     di.onchange = () => this.atTask(t, l => taskLineWithDate(l, di.value));
   }
@@ -1455,20 +1455,20 @@ class ProjectDeskView extends ItemView {
   listBox(side, text, name, placeholder) {
     const box = sideBox(side, name);
     const items = mdBullets(text, name);
-    if (!items.length) box.createDiv({ cls: 'core-box-item core-box-sub', text: 'None yet.' });
+    if (!items.length) box.createDiv({ cls: 'corpus-box-item corpus-box-sub', text: 'None yet.' });
     for (const it of items) {
-      const b = box.createDiv({ cls: 'core-box-item core-remind' });
-      const t = b.createDiv({ cls: 'core-box-title' }); this.plugin.linkText(t, it.text);
-      const x = b.createEl('a', { cls: 'core-remind-x', text: '×', attr: { title: 'Remove from the page' } });
+      const b = box.createDiv({ cls: 'corpus-box-item corpus-remind' });
+      const t = b.createDiv({ cls: 'corpus-box-title' }); this.plugin.linkText(t, it.text);
+      const x = b.createEl('a', { cls: 'corpus-remind-x', text: '×', attr: { title: 'Remove from the page' } });
       x.onclick = () => this.edit(s => { const L = s.split('\n'); if (L[it.line] === it.raw) L.splice(it.line, 1); else new Notice('The page changed under the desk; try again.'); return L.join('\n'); });
     }
-    const a = box.createDiv({ cls: 'core-box-item core-box-add' });
+    const a = box.createDiv({ cls: 'corpus-box-item corpus-box-add' });
     const i = a.createEl('input', { type: 'text', attr: { placeholder } });
     i.onkeydown = e => { if (e.key !== 'Enter' || !i.value.trim()) return; const v = i.value.trim(); this.edit(s => mdAppendLine(s, name, '- ' + v)); };
   }
   async build(seq) {
     const plugin = this.plugin, v = this.app.vault, f = this.file();
-    if (!f) { this.mainEl.empty(); this.sideEl.empty(); this.mainEl.createDiv({ cls: 'core-note', text: `This project's page is gone: ${this.path}` }); return; }
+    if (!f) { this.mainEl.empty(); this.sideEl.empty(); this.mainEl.createDiv({ cls: 'corpus-note', text: `This project's page is gone: ${this.path}` }); return; }
     const text = (await v.read(f)).replace(/\r\n/g, '\n');
     const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
     const title = String(fm.title || f.basename), deskId = String(fm.desk || ''), status = String(fm.status || 'active');
@@ -1477,27 +1477,27 @@ class ProjectDeskView extends ItemView {
     const folder = plugin.projectFolder(f);
 
     const main = createDiv();
-    if (deskId) { const back = main.createEl('a', { cls: 'core-grey-link', text: '← ' + plugin.deskName(deskId) }); back.onclick = () => plugin.openDeskId(deskId); }
-    const head = main.createDiv({ cls: 'core-sub-head' });
-    head.createSpan({ cls: 'core-sub-title', text: title });
-    head.createSpan({ cls: 'core-entry-by', text: ' project' + (status !== 'active' ? ' , ' + status : '') });
-    const facts = main.createDiv({ cls: 'core-entry-d' });
+    if (deskId) { const back = main.createEl('a', { cls: 'corpus-grey-link', text: '← ' + plugin.deskName(deskId) }); back.onclick = () => plugin.openDeskId(deskId); }
+    const head = main.createDiv({ cls: 'corpus-sub-head' });
+    head.createSpan({ cls: 'corpus-sub-title', text: title });
+    head.createSpan({ cls: 'corpus-entry-by', text: ' project' + (status !== 'active' ? ' , ' + status : '') });
+    const facts = main.createDiv({ cls: 'corpus-entry-d' });
     if (deadline) {
       const n = daysUntil(deadline);
-      facts.createSpan({ cls: n < 0 ? 'core-over' : n <= 3 ? 'core-soon' : '', text: `deadline ${deadline.slice(5)} (${n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? 'in ' + n + ' days' : -n + ' days ago'})` });
+      facts.createSpan({ cls: n < 0 ? 'corpus-over' : n <= 3 ? 'corpus-soon' : '', text: `deadline ${deadline.slice(5)} (${n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? 'in ' + n + ' days' : -n + ' days ago'})` });
       facts.appendText(' · ');
     } else facts.appendText('no deadline · ');
     facts.appendText(`${tasks.length - open.length} of ${tasks.length} tasks done`);
     const overdue = open.filter(t => t.due && daysUntil(t.due) < 0).length;
-    if (overdue) facts.createSpan({ cls: 'core-over', text: ` · ${overdue} overdue` });
+    if (overdue) facts.createSpan({ cls: 'corpus-over', text: ` · ${overdue} overdue` });
     yellowLinks(main, [['edit page', () => plugin.openFile(f, null, 'tab')], ['folder', () => plugin.reveal(f.parent)],
       [status === 'done' ? 'reopen' : 'mark done', async () => { await this.app.fileManager.processFrontMatter(f, x => { x.status = status === 'done' ? 'active' : 'done'; }); setTimeout(() => plugin.refresh(), 300); }]]);
 
     // re-pace: a prompt to re-date the open tasks from now; the answer is saved back into Tasks
-    const rp = main.createDiv({ cls: 'core-project-btns' });
-    const copy = rp.createEl('button', { cls: 'core-btn', text: 'Re-pace in Claude' });
-    const save = rp.createEl('button', { cls: 'core-btn core-btn-quiet', text: 'Save the re-paced tasks' });
-    const msg = main.createDiv({ cls: 'core-box-sub' });
+    const rp = main.createDiv({ cls: 'corpus-project-btns' });
+    const copy = rp.createEl('button', { cls: 'corpus-btn', text: 'Re-pace in Claude' });
+    const save = rp.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Save the re-paced tasks' });
+    const msg = main.createDiv({ cls: 'corpus-box-sub' });
     copy.onclick = async () => {
       try { const pr = await plugin.repacePrompt(f); msg.setText(`${await plugin.toClaude(pr)} Send it, copy Claude's whole answer, then press Save.`); }
       catch (e) { msg.setText('Could not copy the prompt: ' + (e && e.message || e)); }
@@ -1509,21 +1509,21 @@ class ProjectDeskView extends ItemView {
 
     const aim = mdSectionBody(text, 'Aim');
     if (aim) {
-      main.createDiv({ cls: 'core-section-h', text: 'Aim' });
-      const el = main.createDiv({ cls: 'core-sub-page' });
+      main.createDiv({ cls: 'corpus-section-h', text: 'Aim' });
+      const el = main.createDiv({ cls: 'corpus-sub-page' });
       await MarkdownRenderer.render(this.app, aim, el, f.path, this); this.linkClicks(el, f);
     }
 
-    main.createDiv({ cls: 'core-section-h', text: 'Tasks by day' });
-    if (!open.length) main.createDiv({ cls: 'core-box-sub', text: tasks.length ? 'Every task is done.' : 'No tasks yet. Add one below.' });
+    main.createDiv({ cls: 'corpus-section-h', text: 'Tasks by day' });
+    if (!open.length) main.createDiv({ cls: 'corpus-box-sub', text: tasks.length ? 'Every task is done.' : 'No tasks yet. Add one below.' });
     const groups = new Map();
     for (const t of open.slice().sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999'))) { const k = t.due || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); }
     for (const [k, ts] of groups) {
       const n = k ? daysUntil(k) : null;
-      main.createDiv({ cls: 'core-day-h' + (k && n < 0 ? ' core-over' : k && n === 0 ? ' core-today' : ''), text: k ? dayLabel(k) : 'No date' });
+      main.createDiv({ cls: 'corpus-day-h' + (k && n < 0 ? ' corpus-over' : k && n === 0 ? ' corpus-today' : ''), text: k ? dayLabel(k) : 'No date' });
       for (const t of ts) this.taskRow(main, t);
     }
-    const add = main.createDiv({ cls: 'core-next-add core-task-add' });
+    const add = main.createDiv({ cls: 'corpus-next-add corpus-task-add' });
     const ai = add.createEl('input', { type: 'text', attr: { placeholder: 'Add a task, Enter (set the date first if it has one)' } });
     const ad = add.createEl('input', { type: 'date' });
     ai.onkeydown = e => {
@@ -1533,7 +1533,7 @@ class ProjectDeskView extends ItemView {
     };
     const done = tasks.filter(t => t.done);
     if (done.length) {
-      const d = main.createEl('details', { cls: 'core-done-list' });
+      const d = main.createEl('details', { cls: 'corpus-done-list' });
       d.createEl('summary', { text: `Done · ${done.length}` });
       for (const t of done) this.taskRow(d, t);
     }
@@ -1543,8 +1543,8 @@ class ProjectDeskView extends ItemView {
     for (const name of ['Aim', 'Tasks', 'Key questions', 'Key ideas', 'Working files']) { const s = mdSection(L, name); if (s) L.splice(s.from, s.to - s.from); }
     const rest = L.filter(l => !/^#\s/.test(l) && !/^##\s+Notes\s*$/i.test(l)).join('\n').trim();
     if (rest) {
-      main.createDiv({ cls: 'core-section-h', text: 'Notes' });
-      const el = main.createDiv({ cls: 'core-sub-page' });
+      main.createDiv({ cls: 'corpus-section-h', text: 'Notes' });
+      const el = main.createDiv({ cls: 'corpus-sub-page' });
       await MarkdownRenderer.render(this.app, rest, el, f.path, this); this.linkClicks(el, f);
     }
 
@@ -1560,15 +1560,15 @@ class ProjectDeskView extends ItemView {
     const waiting = here.filter(x => x.extension.toLowerCase() === 'pdf' && !covered.has(x.path));
     const shown = here.filter(x => !covered.has(x.path));
     const wb = sideBox(side, `Working files · ${shown.length + linked.length}`);
-    if (!shown.length && !linked.length) wb.createDiv({ cls: 'core-box-item core-box-sub', text: 'Nothing yet. Start a note in the project folder, or link a file from elsewhere in the vault.' });
+    if (!shown.length && !linked.length) wb.createDiv({ cls: 'corpus-box-item corpus-box-sub', text: 'Nothing yet. Start a note in the project folder, or link a file from elsewhere in the vault.' });
     for (const x of shown.sort((a, b) => (pdfOfNote.has(b) - pdfOfNote.has(a)) || a.basename.localeCompare(b.basename))) {
       const sub = x.parent !== folder ? x.parent.path.slice(folder.path.length + 1) + ' · ' : '';
       if (pdfOfNote.has(x)) boxItem(wb, x.basename, `${sub}source · opens beside its PDF · ${agoText(x.stat.mtime)}`, () => plugin.annotate(x));
       else boxItem(wb, x.basename, `${sub}${x.extension} · ${agoText(x.stat.mtime)}`, () => plugin.openFile(x, null, 'tab'));
     }
     for (const x of linked) boxItem(wb, x.basename, `linked · ${x.parent.path}`, () => plugin.openFile(x, null, 'tab'));
-    const lr = wb.createDiv({ cls: 'core-box-item core-box-links' });
-    if (folder) lr.createEl('a', { cls: waiting.length ? 'core-add-src' : '', text: `+ add sources${waiting.length ? ' (' + waiting.length + ' PDFs waiting)' : ''}` }).onclick = async () => {
+    const lr = wb.createDiv({ cls: 'corpus-box-item corpus-box-links' });
+    if (folder) lr.createEl('a', { cls: waiting.length ? 'corpus-add-src' : '', text: `+ add sources${waiting.length ? ' (' + waiting.length + ' PDFs waiting)' : ''}` }).onclick = async () => {
       const n = await plugin.addProjectSources(f);
       new Notice(n ? `${n} source note${n === 1 ? '' : 's'} made, each beside its PDF.` : 'Every PDF in the project folder already has a source note.');
       setTimeout(() => this.render(), 600);
@@ -1592,8 +1592,8 @@ class AskModal extends Modal {
   constructor(app, title, label, value, onDone) { super(app); this.t = title; this.l = label; this.v = value; this.onDone = onDone; }
   onOpen() {
     this.titleEl.setText(this.t);
-    this.contentEl.createDiv({ cls: 'core-box-sub', text: this.l });
-    const i = this.contentEl.createEl('input', { type: 'text', cls: 'core-input' }); i.value = this.v || '';
+    this.contentEl.createDiv({ cls: 'corpus-box-sub', text: this.l });
+    const i = this.contentEl.createEl('input', { type: 'text', cls: 'corpus-input' }); i.value = this.v || '';
     setTimeout(() => i.focus(), 30);
     i.onkeydown = e => { if (e.key === 'Enter' && i.value.trim()) { this.close(); this.onDone(i.value.trim()); } };
   }
@@ -1606,25 +1606,25 @@ class NavView extends ItemView {
   getViewType() { return VIEW_NAV; }
   getDisplayText() { return 'Desks'; }
   getIcon() { return 'layout-dashboard'; }
-  async onOpen() { this.contentEl.addClass('core-nav'); this.render(); }
+  async onOpen() { this.contentEl.addClass('corpus-nav'); this.render(); }
   render() {
     const plugin = this.plugin, P = plugin.pieces, c = this.contentEl;
     c.empty();
-    const item = (el, text, fn, cls = '') => { const a = el.createDiv({ cls: 'core-nav-item ' + cls, text }); a.onclick = fn; return a; };
-    item(c, 'Desk', () => plugin.openDesk(), 'core-nav-main');
-    item(c, 'Massline', () => plugin.openMassline(true), 'core-nav-main');
-    c.createDiv({ cls: 'core-nav-h', text: 'Desks' });
-    item(c, 'Sources', () => plugin.openAreaDesk('sources'), 'core-nav-main');
-    item(c, 'Research', () => plugin.openAreaDesk('research'), 'core-nav-main');
+    const item = (el, text, fn, cls = '') => { const a = el.createDiv({ cls: 'corpus-nav-item ' + cls, text }); a.onclick = fn; return a; };
+    item(c, 'Desk', () => plugin.openDesk(), 'corpus-nav-main');
+    item(c, 'Massline', () => plugin.openMassline(true), 'corpus-nav-main');
+    c.createDiv({ cls: 'corpus-nav-h', text: 'Desks' });
+    item(c, 'Sources', () => plugin.openAreaDesk('sources'), 'corpus-nav-main');
+    item(c, 'Research', () => plugin.openAreaDesk('research'), 'corpus-nav-main');
     const r = this.app.vault.getAbstractFileByPath(normalizePath(plugin.settings.researchFolder));
-    for (const f of (r && r.children || []).filter(x => x.children && !x.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) item(c, f.name, () => plugin.openAreaDesk('research:' + f.name), 'core-nav-sub');
-    item(c, 'Writing', async () => plugin.openFile(await plugin.metaDesk(), null, 'tab'), 'core-nav-main');
-    for (const n of P.all()) item(c, plainName(n), () => plugin.openSubdesk(n), 'core-nav-sub' + (P.meta(n).status === 'dormant' ? ' core-dim' : ''));
-    item(c, 'Applications', () => plugin.openAreaDesk('applications'), 'core-nav-main');
+    for (const f of (r && r.children || []).filter(x => x.children && !x.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) item(c, f.name, () => plugin.openAreaDesk('research:' + f.name), 'corpus-nav-sub');
+    item(c, 'Writing', async () => plugin.openFile(await plugin.metaDesk(), null, 'tab'), 'corpus-nav-main');
+    for (const n of P.all()) item(c, plainName(n), () => plugin.openSubdesk(n), 'corpus-nav-sub' + (P.meta(n).status === 'dormant' ? ' corpus-dim' : ''));
+    item(c, 'Applications', () => plugin.openAreaDesk('applications'), 'corpus-nav-main');
     const ps = plugin.projects().filter(p => p.status !== 'done');
     if (ps.length) {
-      c.createDiv({ cls: 'core-nav-h', text: 'Projects' });
-      for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'core-nav-sub');
+      c.createDiv({ cls: 'corpus-nav-h', text: 'Projects' });
+      for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-sub');
     }
   }
 }
@@ -1638,34 +1638,34 @@ class SubDeskView extends ItemView {
   getState() { return { piece: this.piece }; }
   async setState(s, r) { if (s && s.piece) this.piece = s.piece; this.leaf.updateHeader && this.leaf.updateHeader(); await this.render(); return super.setState(s, r); }
   async onOpen() {
-    const c = this.contentEl; c.empty(); c.addClass('core-desk'); c.addClass('core-aaa');
+    const c = this.contentEl; c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa');
     topBar(this, c, '');
-    const page = c.createDiv({ cls: 'core-page' });
-    const cols = page.createDiv({ cls: 'core-cols' });
-    this.mainEl = cols.createDiv({ cls: 'core-main' });
-    this.sideEl = cols.createDiv({ cls: 'core-side' });
+    const page = c.createDiv({ cls: 'corpus-page' });
+    const cols = page.createDiv({ cls: 'corpus-cols' });
+    this.mainEl = cols.createDiv({ cls: 'corpus-main' });
+    this.sideEl = cols.createDiv({ cls: 'corpus-side' });
     this.render();
   }
   async render() {
     const seq = ++this.renderSeq;
     if (!this.mainEl || !this.piece) return;
     try { await this.build(seq); }
-    catch (e) { this.plugin.log('subdesk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'core-note core-over', text: 'This desk hit an error: ' + (e && e.message || e) }); }
+    catch (e) { this.plugin.log('subdesk failed: ' + (e && e.stack || e)); this.mainEl.empty(); this.mainEl.createDiv({ cls: 'corpus-note corpus-over', text: 'This desk hit an error: ' + (e && e.message || e) }); }
   }
   async build(seq) {
     const plugin = this.plugin, P = plugin.pieces, v = this.app.vault, n = this.piece;
-    if (!P.all().includes(n)) { this.mainEl.empty(); this.mainEl.createDiv({ cls: 'core-note', text: `${n} is no longer a piece.` }); return; }
+    if (!P.all().includes(n)) { this.mainEl.empty(); this.mainEl.createDiv({ cls: 'corpus-note', text: `${n} is no longer a piece.` }); return; }
     const m = P.meta(n);
     const deskText = m.file ? await v.read(m.file) : '';
     const main = createDiv();
-    const back = main.createEl('a', { cls: 'core-grey-link', text: '← all pieces' }); back.onclick = () => plugin.openDesk();
-    const head = main.createDiv({ cls: 'core-sub-head' });
-    head.createSpan({ cls: 'core-sub-title', text: plainName(n) });
+    const back = main.createEl('a', { cls: 'corpus-grey-link', text: '← all pieces' }); back.onclick = () => plugin.openDesk();
+    const head = main.createDiv({ cls: 'corpus-sub-head' });
+    head.createSpan({ cls: 'corpus-sub-title', text: plainName(n) });
     const who = [m.title !== plainName(n) ? m.title : '', m.venue, m.status].filter(Boolean).join(' , ');
-    if (who) head.createSpan({ cls: 'core-entry-by', text: ' ' + who });
+    if (who) head.createSpan({ cls: 'corpus-entry-by', text: ' ' + who });
     startButtons(this, main, ['next', 'write', 'read'], { kind: 'piece', name: n });
     const due = dueText(m);
-    const facts = main.createDiv({ cls: 'core-entry-d' });
+    const facts = main.createDiv({ cls: 'corpus-entry-d' });
     facts.createSpan({ cls: due.cls, text: due.text });
     const draft = P.draftFile(n);
     if (draft) { facts.appendText(' · draft '); const a = facts.createEl('a', { text: draft.basename }); a.onclick = () => plugin.openFile(draft, null, 'tab'); }
@@ -1675,15 +1675,15 @@ class SubDeskView extends ItemView {
     projectsSection(this, main, 'piece:' + n);
 
     // deadlines, editable here (they are written back to the desk page's properties)
-    main.createDiv({ cls: 'core-section-h', text: 'Deadlines' });
-    const dlBox = main.createDiv({ cls: 'core-dl-edit' });
+    main.createDiv({ cls: 'corpus-section-h', text: 'Deadlines' });
+    const dlBox = main.createDiv({ cls: 'corpus-dl-edit' });
     const dls = m.deadlines.map(d => ({ ...d }));
     const save = async () => { await P.setDeadlines(n, dls); setTimeout(() => this.render(), 300); };
     const drawRow = (d, isNew) => {
-      const r = dlBox.createDiv({ cls: 'core-dl-row' });
+      const r = dlBox.createDiv({ cls: 'corpus-dl-row' });
       const di = r.createEl('input', { type: 'date' }); di.value = d.date || '';
       const wi = r.createEl('input', { type: 'text', attr: { placeholder: 'what (symposium, submission…)' } }); wi.value = d.what || '';
-      const x = r.createEl('a', { cls: 'core-grey-link', text: isNew ? '' : 'remove' });
+      const x = r.createEl('a', { cls: 'corpus-grey-link', text: isNew ? '' : 'remove' });
       const commit = () => {
         d.date = di.value; d.what = wi.value.trim();
         if (isNew) { if (!d.date) return; dls.push(d); }
@@ -1696,17 +1696,17 @@ class SubDeskView extends ItemView {
     drawRow({ date: '', what: '' }, true);
 
     // what's next, tickable
-    main.createDiv({ cls: 'core-section-h', text: "What's next" });
-    const wl = main.createDiv({ cls: 'core-next-list' });
+    main.createDiv({ cls: 'corpus-section-h', text: "What's next" });
+    const wl = main.createDiv({ cls: 'corpus-next-list' });
     const items = whatsNext(deskText);
-    if (!items.length) wl.createDiv({ cls: 'core-box-sub', text: 'Nothing set. Add one below, or run the review script for this piece.' });
+    if (!items.length) wl.createDiv({ cls: 'corpus-box-sub', text: 'Nothing set. Add one below, or run the review script for this piece.' });
     for (const it of items) {
-      const row = wl.createDiv({ cls: 'core-next-row' + (it.done ? ' core-done' : '') });
+      const row = wl.createDiv({ cls: 'corpus-next-row' + (it.done ? ' corpus-done' : '') });
       const cb = row.createEl('input', { type: 'checkbox' }); cb.checked = it.done;
       cb.onchange = async () => { await v.process(m.file, t => { const L = t.split('\n'); L[it.line] = L[it.line].replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]'); return L.join('\n'); }); this.render(); };
       const sp = row.createSpan(); plugin.linkText(sp, it.text);
     }
-    const add = main.createDiv({ cls: 'core-next-add' });
+    const add = main.createDiv({ cls: 'corpus-next-add' });
     const ai = add.createEl('input', { type: 'text', attr: { placeholder: 'Add a next thing, Enter' } });
     ai.onkeydown = async e => {
       if (e.key !== 'Enter' || !ai.value.trim()) return;
@@ -1716,24 +1716,24 @@ class SubDeskView extends ItemView {
     };
 
     // recent work, AAAAARG-entry style
-    main.createDiv({ cls: 'core-section-h', text: 'Recent work' });
+    main.createDiv({ cls: 'corpus-section-h', text: 'Recent work' });
     const pre = P.base(n) + '/';
     const recent = v.getFiles().filter(f => f.path.startsWith(pre) && !isDeskName(f.name) && realTime(f.stat.mtime) && !f.path.includes('/node_modules/') && !f.path.includes('/' + SNAP_DIR + '/'))
       .sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, 8);
     for (const f of recent) {
-      const e = main.createDiv({ cls: 'core-entry core-entry-small' });
-      const t = e.createDiv({ cls: 'core-entry-t' });
-      const a = t.createEl('a', { cls: 'core-entry-title', text: f.basename }); a.onclick = () => plugin.openFile(f, null, 'tab');
-      t.createSpan({ cls: 'core-entry-by', text: ' ' + f.parent.path.slice(pre.length) });
-      e.createDiv({ cls: 'core-entry-d', text: `${day(new Date(f.stat.mtime))} · ${f.extension}${f.extension === 'md' ? '' : ' · ' + Math.max(1, Math.round(f.stat.size / 1024)) + ' KB'}` });
+      const e = main.createDiv({ cls: 'corpus-entry corpus-entry-small' });
+      const t = e.createDiv({ cls: 'corpus-entry-t' });
+      const a = t.createEl('a', { cls: 'corpus-entry-title', text: f.basename }); a.onclick = () => plugin.openFile(f, null, 'tab');
+      t.createSpan({ cls: 'corpus-entry-by', text: ' ' + f.parent.path.slice(pre.length) });
+      e.createDiv({ cls: 'corpus-entry-d', text: `${day(new Date(f.stat.mtime))} · ${f.extension}${f.extension === 'md' ? '' : ' · ' + Math.max(1, Math.round(f.stat.size / 1024)) + ' KB'}` });
     }
 
     // the page itself, minus frontmatter and the what's next block
-    main.createDiv({ cls: 'core-section-h', text: 'The page' });
+    main.createDiv({ cls: 'corpus-section-h', text: 'The page' });
     let body = deskText.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
     const a = body.indexOf(WHATS_NEXT_START), b = body.indexOf(WHATS_NEXT_END);
     if (a >= 0 && b > a) body = body.slice(0, a).replace(/##\s*What's next\s*$/, '') + body.slice(b + WHATS_NEXT_END.length);
-    const pg = main.createDiv({ cls: 'core-sub-page' });
+    const pg = main.createDiv({ cls: 'corpus-sub-page' });
     await MarkdownRenderer.render(this.app, body.trim() || '*empty*', pg, m.file ? m.file.path : '', this);
     pg.addEventListener('click', e => { const l = e.target.closest && e.target.closest('a.internal-link'); if (!l) return; e.preventDefault(); this.app.workspace.openLinkText(l.getAttribute('data-href') || l.getAttribute('href'), m.file ? m.file.path : '', 'tab'); });
 
@@ -1746,12 +1746,12 @@ class SubDeskView extends ItemView {
           ...(p.deadline ? [{ date: p.deadline, kind: 'deadline', short: `${p.title} (project)`, label: `Project: ${p.title}`, open: () => plugin.openProject(p.file) }] : []),
           ...p.tasks.filter(t => t.due && !t.done).map(t => ({ date: t.due, kind: 'task', short: t.text, label: `${p.title}: ${t.text}`, open: () => plugin.openProject(p.file) }))])] });
     yellowLinks(side, [['research', () => plugin.openAreaDesk('article:' + n)], ['edit page', () => plugin.openFile(m.file, null, 'tab')], DESKTOP && ['review', () => plugin.runScriptNamed('review', n)], ['panel', async () => { const pv = await plugin.showPanel(true); if (pv instanceof PiecePanel) { pv.piece = n; pv.render(); } }]]);
-    side.createDiv({ cls: 'core-rule' });
-    const play = side.createDiv({ cls: 'core-play' });
-    play.createDiv({ cls: 'core-play-tri', text: '▶' });
-    play.createEl('a', { cls: 'core-yellow-a', text: 'write!' });
+    side.createDiv({ cls: 'corpus-rule' });
+    const play = side.createDiv({ cls: 'corpus-play' });
+    play.createDiv({ cls: 'corpus-play-tri', text: '▶' });
+    play.createEl('a', { cls: 'corpus-yellow-a', text: 'write!' });
     play.onclick = () => plugin.freewrite(n);
-    side.createDiv({ cls: 'core-rule' });
+    side.createDiv({ cls: 'corpus-rule' });
 
     const fb = sideBox(side, 'Folders');
     const root = v.getAbstractFileByPath(P.base(n));
@@ -1760,8 +1760,8 @@ class SubDeskView extends ItemView {
       boxItem(fb, c.name, `${count} file${count === 1 ? '' : 's'}`, () => plugin.reveal(c));
     }
     const tb = sideBox(side, 'Tools');
-    const tr = tb.createDiv({ cls: 'core-box-item core-tools' });
-    for (const tl of TOOLS) { const ex = !!P.file(n, tl.file); const x = tr.createEl('a', { cls: ex ? '' : 'core-missing', text: tl.name }); x.title = ex ? tl.file : `${tl.file} (made when opened)`; x.onclick = async () => plugin.openFile(await P.tool(n, tl.id), null, 'tab'); }
+    const tr = tb.createDiv({ cls: 'corpus-box-item corpus-tools' });
+    for (const tl of TOOLS) { const ex = !!P.file(n, tl.file); const x = tr.createEl('a', { cls: ex ? '' : 'corpus-missing', text: tl.name }); x.title = ex ? tl.file : `${tl.file} (made when opened)`; x.onclick = async () => plugin.openFile(await P.tool(n, tl.id), null, 'tab'); }
 
     if (DESKTOP) await scriptsBox(this, side, n);
 
@@ -1800,29 +1800,29 @@ class StartView extends ItemView {
     await this.draw(); return super.setState(s, r);
   }
   pages() { return this.scope.kind === 'piece' ? ['next', 'write', 'read'] : this.scope.kind === 'sources' ? ['next'] : ['next', 'read']; }
-  async onOpen() { this.contentEl.addClass('core-startpage'); await this.draw(); }
+  async onOpen() { this.contentEl.addClass('corpus-startpage'); await this.draw(); }
   async draw() {
     try {
       this.contentEl.empty();
-      const top = this.contentEl.createDiv({ cls: 'core-sp-top' });
+      const top = this.contentEl.createDiv({ cls: 'corpus-sp-top' });
       const sc = this.scope;
-      const back = top.createEl('a', { cls: 'core-more', text: `← ${this.scopeName()}` });
+      const back = top.createEl('a', { cls: 'corpus-more', text: `← ${this.scopeName()}` });
       back.onclick = () => sc.kind === 'piece' ? this.plugin.openSubdesk(sc.name) : sc.kind === 'sources' ? this.plugin.openAreaDesk('sources') : this.plugin.openAreaDesk(sc.folder ? 'research:' + sc.folder : 'research');
       const names = { next: 'What next?', write: 'Write', read: 'Read' };
       for (const p of this.pages()) {
-        const a = top.createEl('a', { cls: 'core-sp-tab' + (p === this.page ? ' core-on' : ''), text: names[p] });
+        const a = top.createEl('a', { cls: 'corpus-sp-tab' + (p === this.page ? ' corpus-on' : ''), text: names[p] });
         a.onclick = () => { this.page = p; this.st = sc.kind === 'piece' ? { piece: sc.name } : {}; this.leaf.updateHeader && this.leaf.updateHeader(); this.draw(); };
       }
-      const body = this.contentEl.createDiv({ cls: 'core-sp-body' });
+      const body = this.contentEl.createDiv({ cls: 'corpus-sp-body' });
       if (this.page === 'next') await this.drawNext(body);
       else if (this.page === 'write') await this.drawWrite(body);
       else await this.drawRead(body);
-    } catch (e) { this.plugin.log('start page failed: ' + (e && e.stack || e)); this.contentEl.createDiv({ cls: 'core-note core-over', text: 'Error: ' + (e && e.message || e) }); }
+    } catch (e) { this.plugin.log('start page failed: ' + (e && e.stack || e)); this.contentEl.createDiv({ cls: 'corpus-note corpus-over', text: 'Error: ' + (e && e.message || e) }); }
   }
   card(el, title, sub, onclick, cls = '') {
-    const c = el.createDiv({ cls: 'core-card ' + cls });
-    c.createDiv({ cls: 'core-card-title', text: title });
-    if (sub) c.createDiv({ cls: 'core-card-sub', text: sub });
+    const c = el.createDiv({ cls: 'corpus-card ' + cls });
+    c.createDiv({ cls: 'corpus-card-title', text: title });
+    if (sub) c.createDiv({ cls: 'corpus-card-sub', text: sub });
     c.onclick = onclick;
     return c;
   }
@@ -1831,15 +1831,15 @@ class StartView extends ItemView {
   async drawNext(el) {
     const plugin = this.plugin;
     el.createEl('h2', { text: 'Here are the most productive next things. Which one do you want to do?' });
-    const list = el.createDiv({ cls: 'core-cards' });
+    const list = el.createDiv({ cls: 'corpus-cards' });
     const cands = await plugin.nextCandidates(this.scope);
-    if (!cands.length) list.createDiv({ cls: 'core-dim', text: 'Nothing pressing found.' });
-    for (const c of cands) this.card(list, c.title, c.why, c.go, c.kind === 'cadre' ? 'core-card-cadre' : '');
-    const add = el.createDiv({ cls: 'core-sp-add' });
-    add.createDiv({ cls: 'core-dim', text: 'Something else? Add it and it goes into the cadre (or the Massline if the cadre is full).' });
-    const row = add.createDiv({ cls: 'core-ml-add' });
+    if (!cands.length) list.createDiv({ cls: 'corpus-dim', text: 'Nothing pressing found.' });
+    for (const c of cands) this.card(list, c.title, c.why, c.go, c.kind === 'cadre' ? 'corpus-card-cadre' : '');
+    const add = el.createDiv({ cls: 'corpus-sp-add' });
+    add.createDiv({ cls: 'corpus-dim', text: 'Something else? Add it and it goes into the cadre (or the Massline if the cadre is full).' });
+    const row = add.createDiv({ cls: 'corpus-ml-add' });
     const ti = row.createEl('input', { type: 'text', attr: { placeholder: 'What do you want to do next?' } });
-    const di = row.createEl('input', { type: 'text', cls: 'core-ml-date', attr: { placeholder: 'date' } });
+    const di = row.createEl('input', { type: 'text', cls: 'corpus-ml-date', attr: { placeholder: 'date' } });
     const b = row.createEl('button', { text: 'Add' });
     const go = async () => {
       const t = ti.value.trim(); if (!t) return;
@@ -1855,21 +1855,21 @@ class StartView extends ItemView {
     const plugin = this.plugin, P = plugin.pieces;
     const pieces = P.all().filter(n => !['dormant', 'published'].includes(P.meta(n).status));
     if (!this.st.piece) this.st.piece = (this.scope.kind === 'piece' && this.scope.name) || plugin.currentJag() || pieces[0];
-    const sel = el.createDiv({ cls: 'core-sp-piece' });
-    sel.createSpan({ cls: 'core-dim', text: 'For ' });
+    const sel = el.createDiv({ cls: 'corpus-sp-piece' });
+    sel.createSpan({ cls: 'corpus-dim', text: 'For ' });
     const dd = sel.createEl('select', { cls: 'dropdown' });
     for (const n of pieces) { const o = dd.createEl('option', { text: P.meta(n).title === n ? n : `${n} · ${P.meta(n).title}`, value: n }); if (n === this.st.piece) o.selected = true; }
     dd.onchange = () => { this.st.piece = dd.value; this.st.prompts = null; this.draw(); };
     const n = this.st.piece;
-    const cards = el.createDiv({ cls: 'core-cards core-two' });
+    const cards = el.createDiv({ cls: 'corpus-cards corpus-two' });
     this.card(cards, '1  Freewrite', 'A blank note in this piece, everything else hidden. Keep going; don\'t delete.', () => plugin.freewrite(n));
     this.card(cards, '2  Prompt', 'A question from where this piece stands now: its position, concepts, queries, the end of the draft.', () => { this.st.showPrompt = true; this.draw(); });
     if (this.st.showPrompt) {
       if (!this.st.prompts) { this.st.prompts = await plugin.promptsFor(n); this.st.i = Math.floor(Math.random() * this.st.prompts.length); }
       const q = this.st.prompts[this.st.i % this.st.prompts.length];
-      const box = el.createDiv({ cls: 'core-prompt' });
-      box.createDiv({ cls: 'core-prompt-q', text: q });
-      const acts = box.createDiv({ cls: 'core-prompt-acts' });
+      const box = el.createDiv({ cls: 'corpus-prompt' });
+      box.createDiv({ cls: 'corpus-prompt-q', text: q });
+      const acts = box.createDiv({ cls: 'corpus-prompt-acts' });
       const w = acts.createEl('button', { text: 'Write to this', cls: 'mod-cta' }); w.onclick = () => plugin.freewrite(n, q);
       const a = acts.createEl('button', { text: 'Another question' }); a.onclick = () => { this.st.i++; this.draw(); };
     }
@@ -1881,17 +1881,17 @@ class StartView extends ItemView {
     const plugin = this.plugin;
     const act = await plugin.dayActivity();
     el.createEl('h2', { text: `End of ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}` });
-    const facts = el.createDiv({ cls: 'core-end-facts' });
-    const fact = (k, v) => { const r = facts.createDiv({ cls: 'core-end-fact' }); r.createSpan({ cls: 'core-dim', text: k + '  ' }); r.createSpan({ text: v }); };
+    const facts = el.createDiv({ cls: 'corpus-end-facts' });
+    const fact = (k, v) => { const r = facts.createDiv({ cls: 'corpus-end-fact' }); r.createSpan({ cls: 'corpus-dim', text: k + '  ' }); r.createSpan({ text: v }); };
     fact('Worked on', act.byPiece.size ? [...act.byPiece].map(([n, fs]) => `${n} (${fs.length})`).join(', ') : 'no piece files changed today');
     if (act.finished.length) fact('Finished', act.finished.map(x => x.replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (a, b, c) => c || b.split('/').pop())).join('; '));
     if (act.inbox.length) fact('Captured', `${act.inbox.length} note${act.inbox.length === 1 ? '' : 's'}`);
     if (act.sessions) fact('Sessions', String(act.sessions));
-    el.createDiv({ cls: 'core-dim', text: 'What got done today?' });
-    const ta = el.createEl('textarea', { cls: 'core-end-text' });
+    el.createDiv({ cls: 'corpus-dim', text: 'What got done today?' });
+    const ta = el.createEl('textarea', { cls: 'corpus-end-text' });
     ta.value = await plugin.todaysEntry();
     setTimeout(() => ta.focus(), 50);
-    const acts = el.createDiv({ cls: 'core-prompt-acts' });
+    const acts = el.createDiv({ cls: 'corpus-prompt-acts' });
     const save = acts.createEl('button', { text: 'Save the day', cls: 'mod-cta' });
     save.onclick = async () => { const f = await plugin.saveDay(ta.value, act); new Notice('Saved to ' + f.path); };
     const open = acts.createEl('button', { text: 'Open Days' });
@@ -1909,31 +1909,31 @@ class StartView extends ItemView {
       { key: 'time', q: 'How long have you got?', opts: () => [['25', 'About 25 minutes'], ['60', 'An hour or so'], ['long', 'A long stretch']] },
     ];
     const step = qs.findIndex(x => st[x.key] === undefined);
-    const crumbs = el.createDiv({ cls: 'core-quiz-crumbs' });
-    qs.forEach((x, i) => { if (st[x.key] !== undefined) { const c = crumbs.createEl('a', { cls: 'core-crumb', text: (x.opts().find(o => o[0] === st[x.key]) || ['', '?'])[1] }); c.onclick = () => { for (const y of qs.slice(i)) delete st[y.key]; this.draw(); }; } });
+    const crumbs = el.createDiv({ cls: 'corpus-quiz-crumbs' });
+    qs.forEach((x, i) => { if (st[x.key] !== undefined) { const c = crumbs.createEl('a', { cls: 'corpus-crumb', text: (x.opts().find(o => o[0] === st[x.key]) || ['', '?'])[1] }); c.onclick = () => { for (const y of qs.slice(i)) delete st[y.key]; this.draw(); }; } });
     if (step >= 0) {
       el.createEl('h2', { text: `${step + 1} of 3 · ${qs[step].q}` });
-      const cards = el.createDiv({ cls: 'core-cards' });
+      const cards = el.createDiv({ cls: 'corpus-cards' });
       for (const [v, label] of qs[step].opts()) this.card(cards, label, '', () => { st[qs[step].key] = v; this.draw(); });
       return;
     }
     el.createEl('h2', { text: 'Suggested reading' });
     const res = await plugin.readingFor(st.piece, st.need, st.time, this.scope.kind === 'research' ? (this.scope.folder || '*') : null);
-    if (res.note) el.createDiv({ cls: 'core-read-note', text: res.note });
+    if (res.note) el.createDiv({ cls: 'corpus-read-note', text: res.note });
     if (res.queryPick) {
-      const cards = el.createDiv({ cls: 'core-cards' });
+      const cards = el.createDiv({ cls: 'corpus-cards' });
       for (const q of res.queryPick) this.card(cards, q, 'Read for this question', () => { st.query = q; this.draw(); });
     }
     if (res.addQuery) {
-      const row = el.createDiv({ cls: 'core-ml-add' });
+      const row = el.createDiv({ cls: 'corpus-ml-add' });
       const ti = row.createEl('input', { type: 'text', attr: { placeholder: 'A question to read for (goes into the piece\'s Queries)' } });
       const b = row.createEl('button', { text: 'Read for this' });
       const go = async () => { const q = ti.value.trim(); if (!q) return; if (st.piece) await this.plugin.app.vault.append(await P.tool(st.piece, 'queries'), `\n- [ ] ${q}`); st.need = 'query'; st.query = q; this.draw(); };
       b.onclick = go; ti.onkeydown = e => { if (e.key === 'Enter') go(); };
     }
-    const cards = el.createDiv({ cls: 'core-cards' });
+    const cards = el.createDiv({ cls: 'corpus-cards' });
     for (const r of res.items || []) this.card(cards, r.title, r.why, () => plugin.readSource(r.file, st.query || r.query));
-    const again = el.createEl('a', { cls: 'core-more', text: 'Start over' }); again.onclick = () => { this.st = {}; this.draw(); };
+    const again = el.createEl('a', { cls: 'corpus-more', text: 'Start over' }); again.onclick = () => { this.st = {}; this.draw(); };
   }
 }
 
@@ -1942,7 +1942,7 @@ class StartView extends ItemView {
 // a going-to-bed protocol, a getting-up protocol and a workplan to the minute; the LLM's answer is saved as that day's plan.
 const TOMORROW_PROFILE = [
   '---', 'type: tomorrow-profile', '---',
-  '*CORE puts this note into the Tomorrow prompt. Edit it freely. A line like ![[Schedulization]] copies that whole note in.*', '',
+  '*corpus.o puts this note into the Tomorrow prompt. Edit it freely. A line like ![[Schedulization]] copies that whole note in.*', '',
   '## Attention', '- Severe ADHD. The phone derails me a lot.', '- Medication, and when I take it: ', '',
   '## Starting',
   '- The readiness loop: I can\'t start while there isn\'t yet an argument I can stand behind, or when I know the one I have is flimsy. But the argument only gets good by writing under pressure. The result is anxious awareness that the crucial time is slipping away, not starting, and then a sprint driven by the stress spike. "Just open the page" doesn\'t touch it, because the block isn\'t about opening the page.',
@@ -1967,22 +1967,22 @@ class TimerView extends ItemView {
   getViewType() { return VIEW_TIMER; }
   getDisplayText() { return this.plugin.timerLabel(); }
   getIcon() { return 'timer'; }
-  async onOpen() { this.contentEl.addClass('core-timer'); this.render(); this.plugin.timerRefresh(false); }
-  tickDigits() { if (this.digitsEl) { this.digitsEl.setText(this.plugin.timerLabel().replace('‖ ', '')); this.digitsEl.toggleClass('core-timer-red', !!this.plugin.timerRed()); } }
+  async onOpen() { this.contentEl.addClass('corpus-timer'); this.render(); this.plugin.timerRefresh(false); }
+  tickDigits() { if (this.digitsEl) { this.digitsEl.setText(this.plugin.timerLabel().replace('‖ ', '')); this.digitsEl.toggleClass('corpus-timer-red', !!this.plugin.timerRed()); } }
   render() {
     const p = this.plugin, t = p.timerState(), c = this.contentEl;
     c.empty();
-    const wrap = c.createDiv({ cls: 'core-timer-wrap' });
-    this.digitsEl = wrap.createDiv({ cls: 'core-timer-digits' });
+    const wrap = c.createDiv({ cls: 'corpus-timer-wrap' });
+    this.digitsEl = wrap.createDiv({ cls: 'corpus-timer-digits' });
     const idle = !t.end && !t.left;
     this.digitsEl.setText(t.done ? 'Time!' : idle ? '0:00' : p.timerLabel().replace('‖ ', ''));
-    this.digitsEl.toggleClass('core-timer-red', !!p.timerRed());
-    const row = wrap.createDiv({ cls: 'core-timer-row' });
+    this.digitsEl.toggleClass('corpus-timer-red', !!p.timerRed());
+    const row = wrap.createDiv({ cls: 'corpus-timer-row' });
     const btn = (text, fn) => { const b = row.createEl('button', { text }); b.onclick = fn; return b; };
     if (idle || t.done) {
       for (const m of [10, 25, 45]) btn(`${m} min`, () => p.timerStart(m));
       const inp = row.createEl('input', { type: 'number', attr: { min: '1', step: '1', placeholder: 'minutes' } });
-      inp.addClass('core-timer-in');
+      inp.addClass('corpus-timer-in');
       const go = () => { const v = parseFloat(inp.value); if (v > 0) p.timerStart(v); };
       inp.addEventListener('keydown', ev => { if (ev.key === 'Enter') go(); });
       btn('Start', go);
@@ -2000,9 +2000,9 @@ class TomorrowView extends ItemView {
   getDisplayText() { return 'Tomorrow'; }
   getIcon() { return 'sunrise'; }
   async onOpen() {
-    const c = this.contentEl; c.empty(); c.addClass('core-desk'); c.addClass('core-aaa'); c.addClass('core-tomorrow');
+    const c = this.contentEl; c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa'); c.addClass('corpus-tomorrow');
     topBar(this, c, 'tomorrow');
-    this.page = c.createDiv({ cls: 'core-page core-tm-page' });
+    this.page = c.createDiv({ cls: 'corpus-page corpus-tm-page' });
     await this.render();
   }
   /** Called each time the Tomorrow button is pressed: start from the current day and clock again. */
@@ -2012,67 +2012,67 @@ class TomorrowView extends ItemView {
     if (!el) return;
     try {
       el.empty();
-      el.createDiv({ cls: 'core-col-h', text: 'Tomorrow' });
+      el.createDiv({ cls: 'corpus-col-h', text: 'Tomorrow' });
       // the day being planned
-      const dq = el.createDiv({ cls: 'core-tm-q' });
-      dq.createDiv({ cls: 'core-tm-label', text: `Planning ${longDay(this.planDay)}` });
-      const drow = dq.createDiv({ cls: 'core-tm-row' });
+      const dq = el.createDiv({ cls: 'corpus-tm-q' });
+      dq.createDiv({ cls: 'corpus-tm-label', text: `Planning ${longDay(this.planDay)}` });
+      const drow = dq.createDiv({ cls: 'corpus-tm-row' });
       const di = drow.createEl('input', { type: 'date' }); di.value = this.planDay;
       di.onchange = () => { if (/^\d{4}-\d{2}-\d{2}$/.test(di.value)) { this.planDay = di.value; this.render(); } };
       const have = plugin.tomorrowFile(this.planDay);
-      if (have) { const a = drow.createEl('a', { cls: 'core-yellow-a', text: 'open the plan already saved for this day' }); a.onclick = () => plugin.openFile(have, null, 'tab'); }
+      if (have) { const a = drow.createEl('a', { cls: 'corpus-yellow-a', text: 'open the plan already saved for this day' }); a.onclick = () => plugin.openFile(have, null, 'tab'); }
 
       // 1. restrictions in the next two days
       const two = [this.planDay, day(addDays(isoDate(this.planDay), 1))];
-      const q1 = el.createDiv({ cls: 'core-tm-q' });
-      q1.createDiv({ cls: 'core-tm-label', text: 'Any schedule restrictions in the next two days?' });
-      q1.createDiv({ cls: 'core-tm-hint', text: `Up to the end of ${longDay(two[1])}: classes, appointments, travel, people, anything that can't move, with times.` });
+      const q1 = el.createDiv({ cls: 'corpus-tm-q' });
+      q1.createDiv({ cls: 'corpus-tm-label', text: 'Any schedule restrictions in the next two days?' });
+      q1.createDiv({ cls: 'corpus-tm-hint', text: `Up to the end of ${longDay(two[1])}: classes, appointments, travel, people, anything that can't move, with times.` });
       const ta = q1.createEl('textarea', { attr: { placeholder: 'e.g. Wed 10:00–12:00 class; Thu lunch with ___ 12:30; out of the house 15:00–17:00' } });
       const keep = S.tomorrowNotes || {};
       ta.value = keep.day === this.planDay ? keep.text || '' : '';
       ta.oninput = () => { S.tomorrowNotes = { day: this.planDay, text: ta.value }; plugin.saveTouchesSoon(); };
       const timed = ((await plugin.massline.load()) || []).filter(t => !t.done && t.time && (t.due === day() || two.includes(t.due)));
       if (timed.length) {
-        const tl = q1.createDiv({ cls: 'core-tm-hint' });
+        const tl = q1.createDiv({ cls: 'corpus-tm-hint' });
         tl.createSpan({ text: 'Already on the Massline with a time, and going in: ' });
         tl.createSpan({ text: timed.sort(byDate).map(t => `${shortDay(t.due)} ${t.time} ${unlink(t.text)}`).join('; ') });
       }
 
       // 2. the time now
-      const q2 = el.createDiv({ cls: 'core-tm-q' });
-      q2.createDiv({ cls: 'core-tm-label', text: 'What time is it?' });
-      q2.createDiv({ cls: 'core-tm-hint', text: 'The going-to-bed protocol starts from here. Leave it alone and the clock is read again when you open the prompt.' });
+      const q2 = el.createDiv({ cls: 'corpus-tm-q' });
+      q2.createDiv({ cls: 'corpus-tm-label', text: 'What time is it?' });
+      q2.createDiv({ cls: 'corpus-tm-hint', text: 'The going-to-bed protocol starts from here. Leave it alone and the clock is read again when you open the prompt.' });
       const ti = q2.createEl('input', { type: 'time' }); ti.value = hhmm();
       ti.oninput = () => { this.timeTouched = true; };
 
       // what the prompt will carry
       const load = await plugin.tomorrowLoad(this.planDay);
-      const wl = el.createDiv({ cls: 'core-tm-load' });
-      wl.createDiv({ cls: 'core-tm-label', text: 'The next four weeks' });
+      const wl = el.createDiv({ cls: 'corpus-tm-load' });
+      wl.createDiv({ cls: 'corpus-tm-label', text: 'The next four weeks' });
       for (const w of load.weeks) {
-        const wk = wl.createDiv({ cls: 'core-tm-week' });
+        const wk = wl.createDiv({ cls: 'corpus-tm-week' });
         wk.createSpan({ text: `Week of ${shortDay(w.start)}` });
-        wk.createSpan({ cls: 'core-dim', text: `  ${w.summary}` });
+        wk.createSpan({ cls: 'corpus-dim', text: `  ${w.summary}` });
         for (const [d, list] of w.days) {
-          const r = wl.createDiv({ cls: 'core-tm-day' + (d === this.planDay ? ' core-tm-on' : '') });
-          r.createSpan({ cls: 'core-tm-d', text: shortDay(d) });
+          const r = wl.createDiv({ cls: 'corpus-tm-day' + (d === this.planDay ? ' corpus-tm-on' : '') });
+          r.createSpan({ cls: 'corpus-tm-d', text: shortDay(d) });
           const txt = r.createSpan();
-          list.forEach((x, i) => { if (i) txt.appendText('; '); const s = txt.createSpan({ cls: 'core-click' + (x.kind === 'deadline' || x.kind === 'application' ? ' core-tm-dl' : ''), text: x.short }); s.title = x.label; s.onclick = () => x.open && x.open(); });
+          list.forEach((x, i) => { if (i) txt.appendText('; '); const s = txt.createSpan({ cls: 'corpus-click' + (x.kind === 'deadline' || x.kind === 'application' ? ' corpus-tm-dl' : ''), text: x.short }); s.title = x.label; s.onclick = () => x.open && x.open(); });
         }
       }
-      if (!load.weeks.some(w => w.days.length)) wl.createDiv({ cls: 'core-note', text: 'Nothing dated in the next four weeks.' });
-      if (load.overdue.length) { const o = wl.createDiv({ cls: 'core-tm-week' }); o.createSpan({ text: 'Overdue' }); wl.createDiv({ cls: 'core-tm-hint', text: load.overdue.map(x => `${x.short} (${x.date})`).join('; ') }); }
-      const pf = el.createDiv({ cls: 'core-tm-hint' });
+      if (!load.weeks.some(w => w.days.length)) wl.createDiv({ cls: 'corpus-note', text: 'Nothing dated in the next four weeks.' });
+      if (load.overdue.length) { const o = wl.createDiv({ cls: 'corpus-tm-week' }); o.createSpan({ text: 'Overdue' }); wl.createDiv({ cls: 'corpus-tm-hint', text: load.overdue.map(x => `${x.short} (${x.date})`).join('; ') }); }
+      const pf = el.createDiv({ cls: 'corpus-tm-hint' });
       pf.createSpan({ text: 'Your attention, starting and anxiety, and your scheduling principles, go in from ' });
-      const pa = pf.createEl('a', { cls: 'core-yellow-a', text: S.tomorrowProfile.split('/').pop().replace(/\.md$/, '') });
+      const pa = pf.createEl('a', { cls: 'corpus-yellow-a', text: S.tomorrowProfile.split('/').pop().replace(/\.md$/, '') });
       pa.onclick = async () => plugin.openFile(await plugin.ensureFile(S.tomorrowProfile, TOMORROW_PROFILE), null, 'tab');
       pf.createSpan({ text: '. Edit it there.' });
 
       // the two buttons
-      const acts = el.createDiv({ cls: 'core-tm-acts' });
-      const copy = acts.createEl('button', { cls: 'core-btn core-btn-start', text: 'Open in Claude' });
-      const save = acts.createEl('button', { cls: 'core-btn', text: 'Save the LLM\'s answer as the plan' });
-      const msg = el.createDiv({ cls: 'core-tm-hint core-tm-msg' });
+      const acts = el.createDiv({ cls: 'corpus-tm-acts' });
+      const copy = acts.createEl('button', { cls: 'corpus-btn corpus-btn-start', text: 'Open in Claude' });
+      const save = acts.createEl('button', { cls: 'corpus-btn', text: 'Save the LLM\'s answer as the plan' });
+      const msg = el.createDiv({ cls: 'corpus-tm-hint corpus-tm-msg' });
       copy.onclick = async () => {
         if (!this.timeTouched) ti.value = hhmm();
         try {
@@ -2084,7 +2084,7 @@ class TomorrowView extends ItemView {
         try { const f = await plugin.saveTomorrow(await navigator.clipboard.readText(), this.planDay); if (f) { msg.setText('Saved as ' + f.path); this.render(); } }
         catch (e) { msg.setText('Not saved: ' + (e && e.message || e)); }
       };
-    } catch (e) { this.plugin.log('tomorrow page failed: ' + (e && e.stack || e)); el.createDiv({ cls: 'core-note', text: 'The Tomorrow page hit an error: ' + (e && e.message || e) }); }
+    } catch (e) { this.plugin.log('tomorrow page failed: ' + (e && e.stack || e)); el.createDiv({ cls: 'corpus-note', text: 'The Tomorrow page hit an error: ' + (e && e.message || e) }); }
   }
 }
 
@@ -2092,13 +2092,13 @@ class TomorrowView extends ItemView {
 async function mountMassline(plugin, host, autosize) {
   host.empty();
   const file = plugin.massline.file();
-  if (!file) { host.createDiv({ cls: 'core-note', text: `Massline file not found: ${plugin.settings.masslineFile}` }); return null; }
+  if (!file) { host.createDiv({ cls: 'corpus-note', text: `Massline file not found: ${plugin.settings.masslineFile}` }); return null; }
   const htmlPath = normalizePath(file.parent.path + '/massline.html');
-  if (!(await plugin.app.vault.adapter.exists(htmlPath))) { host.createDiv({ cls: 'core-note', text: `${htmlPath} not found.` }); return null; }
+  if (!(await plugin.app.vault.adapter.exists(htmlPath))) { host.createDiv({ cls: 'corpus-note', text: `${htmlPath} not found.` }); return null; }
   const html = await plugin.app.vault.adapter.read(htmlPath);
-  const inject = '<script>window.storage={get:function(k){return window.parent.__coreMassline.get(k);},set:function(k,v){return window.parent.__coreMassline.set(k,v);}};</script>'
+  const inject = '<script>window.storage={get:function(k){return window.parent.__corpusMassline.get(k);},set:function(k,v){return window.parent.__corpusMassline.set(k,v);}};</script>'
     + '<style>#save-btn,#reset-btn{display:none!important} html,body{margin:0;background:transparent}</style>';
-  const fr = host.createEl('iframe', { cls: 'core-ml-frame' + (autosize ? ' core-ml-auto' : '') });
+  const fr = host.createEl('iframe', { cls: 'corpus-ml-frame' + (autosize ? ' corpus-ml-auto' : '') });
   fr.setAttribute('srcdoc', inject + html);
   if (autosize) {
     const fit = () => { try { const d = fr.contentDocument; if (d && d.body) fr.style.height = Math.max(420, d.documentElement.scrollHeight) + 'px'; } catch (_) {} };
@@ -2115,7 +2115,7 @@ class MasslineView extends ItemView {
   getViewType() { return VIEW_MASSLINE; }
   getDisplayText() { return 'Massline'; }
   getIcon() { return 'list-checks'; }
-  async onOpen() { this.contentEl.addClass('core-mlview'); await this.reload(); }
+  async onOpen() { this.contentEl.addClass('corpus-mlview'); await this.reload(); }
   async reload() { this.frame = await mountMassline(this.plugin, this.contentEl); }
 }
 
@@ -2127,14 +2127,14 @@ class CompareView extends ItemView {
   getIcon() { return 'diff'; }
   getState() { return { draft: this.draft, snap: this.snap }; }
   async setState(s, r) { this.draft = s.draft || ''; this.snap = s.snap || ''; await this.render(); return super.setState(s, r); }
-  async onOpen() { this.contentEl.addClass('core-compare'); }
+  async onOpen() { this.contentEl.addClass('corpus-compare'); }
   async render() {
     const v = this.app.vault;
     const df = v.getAbstractFileByPath(this.draft), sf = v.getAbstractFileByPath(this.snap);
     this.contentEl.empty();
-    if (!(df instanceof TFile) || !(sf instanceof TFile)) { this.contentEl.createDiv({ cls: 'core-note', text: 'Draft or snapshot not found.' }); return; }
+    if (!(df instanceof TFile) || !(sf instanceof TFile)) { this.contentEl.createDiv({ cls: 'corpus-note', text: 'Draft or snapshot not found.' }); return; }
     const [a, b] = await Promise.all([v.read(sf), v.read(df)]);
-    const bar = this.contentEl.createDiv({ cls: 'core-cmp-bar' });
+    const bar = this.contentEl.createDiv({ cls: 'corpus-cmp-bar' });
     bar.createSpan({ text: `${sf.basename}   →   ${df.basename} (now)` });
     const rb = bar.createEl('button', { text: 'Restore this snapshot' });
     rb.onclick = async () => {
@@ -2143,12 +2143,12 @@ class CompareView extends ItemView {
       new Notice('Restored. The draft as it was is kept as a snapshot labelled "before restore".');
       this.render();
     };
-    const lab = bar.createEl('label', { cls: 'core-small' });
+    const lab = bar.createEl('label', { cls: 'corpus-small' });
     const cb = lab.createEl('input', { type: 'checkbox' }); cb.checked = this.onlyChanged;
     lab.appendText(' only changed paragraphs');
     cb.onchange = () => { this.onlyChanged = cb.checked; this.render(); };
 
-    const grid = this.contentEl.createDiv({ cls: 'core-cmp' });
+    const grid = this.contentEl.createDiv({ cls: 'corpus-cmp' });
     const ops = lcsDiff(splitParas(a), splitParas(b));
     const rows = [];
     for (let i = 0; i < ops.length;) {
@@ -2161,21 +2161,21 @@ class CompareView extends ItemView {
     for (const [x, y, kind] of rows) {
       if (kind === '=' && this.onlyChanged) continue;
       if (kind !== '=') changed++;
-      const l = grid.createDiv({ cls: 'core-cmp-cell' + (kind === '=' ? ' core-dim' : '') });
-      const r = grid.createDiv({ cls: 'core-cmp-cell' + (kind === '=' ? ' core-dim' : '') });
+      const l = grid.createDiv({ cls: 'corpus-cmp-cell' + (kind === '=' ? ' corpus-dim' : '') });
+      const r = grid.createDiv({ cls: 'corpus-cmp-cell' + (kind === '=' ? ' corpus-dim' : '') });
       if (kind === '=' || x === null || y === null) {
         if (x !== null) l.setText(x);
         if (y !== null) r.setText(y);
-        if (kind !== '=') { if (x === null) r.addClass('core-ins'); else l.addClass('core-del'); }
+        if (kind !== '=') { if (x === null) r.addClass('corpus-ins'); else l.addClass('corpus-del'); }
         continue;
       }
       for (const [op, p, q] of lcsDiff(x.split(/(\s+)/), y.split(/(\s+)/))) {
         if (op === '=') { l.appendText(p); r.appendText(q); }
-        else if (op === '-') l.createSpan({ cls: 'core-del', text: p });
-        else r.createSpan({ cls: 'core-ins', text: q });
+        else if (op === '-') l.createSpan({ cls: 'corpus-del', text: p });
+        else r.createSpan({ cls: 'corpus-ins', text: q });
       }
     }
-    if (!changed) grid.createDiv({ cls: 'core-note', text: 'No differences.' });
+    if (!changed) grid.createDiv({ cls: 'corpus-note', text: 'No differences.' });
   }
 }
 
@@ -2185,14 +2185,14 @@ class FieldMapView extends ItemView {
   getViewType() { return VIEW_FIELD; }
   getDisplayText() { return 'Field map'; }
   getIcon() { return 'map'; }
-  async onOpen() { this.contentEl.addClass('core-fieldmap'); this.render(); }
+  async onOpen() { this.contentEl.addClass('corpus-fieldmap'); this.render(); }
   async render() {
     const P = this.plugin.pieces, v = this.app.vault;
     const el = createDiv();
-    const h = el.createDiv({ cls: 'core-desk-h' }); h.createSpan({ text: 'Field map' });
+    const h = el.createDiv({ cls: 'corpus-desk-h' }); h.createSpan({ text: 'Field map' });
     const eb = h.createEl('button', { text: 'Edit your entries' });
     eb.onclick = async () => this.plugin.openFile(await this.plugin.ensureFile(this.plugin.settings.fieldMapFile, '# Field map\n\n'), null, 'split');
-    el.createDiv({ cls: 'core-ml-h', text: 'From your reading (situation: lines)' });
+    el.createDiv({ cls: 'corpus-ml-h', text: 'From your reading (situation: lines)' });
     let any = false;
     for (const nf of P.notesFiles().sort((a, b) => a.source.localeCompare(b.source))) {
       const lines = (await v.cachedRead(nf.file)).split(/\r?\n/);
@@ -2201,15 +2201,15 @@ class FieldMapView extends ItemView {
       if (!hits.length) continue;
       any = true;
       const [au, ti, yr] = parseName(nf.source.split('/').pop().replace(/\.[^.]+$/, ''));
-      const box = el.createDiv({ cls: 'core-fm-src' });
-      box.createDiv({ cls: 'core-fm-title', text: [citeAuthor(au), yr, ti].filter(Boolean).join(' · '), attr: { title: nf.source } });
-      const ul = box.createEl('ul', { cls: 'core-list core-wrap' });
+      const box = el.createDiv({ cls: 'corpus-fm-src' });
+      box.createDiv({ cls: 'corpus-fm-title', text: [citeAuthor(au), yr, ti].filter(Boolean).join(' · '), attr: { title: nf.source } });
+      const ul = box.createEl('ul', { cls: 'corpus-list corpus-wrap' });
       for (const x of hits) { const li = ul.createEl('li', { text: x.text }); li.onclick = () => this.plugin.openFile(nf.file, x.line); }
     }
-    if (!any) el.createDiv({ cls: 'core-dim', text: 'No situation: lines yet. Start a line in a source note with situation: and it appears here.' });
-    el.createDiv({ cls: 'core-ml-h', text: 'Your entries' });
+    if (!any) el.createDiv({ cls: 'corpus-dim', text: 'No situation: lines yet. Start a line in a source note with situation: and it appears here.' });
+    el.createDiv({ cls: 'corpus-ml-h', text: 'Your entries' });
     const f = v.getAbstractFileByPath(normalizePath(this.plugin.settings.fieldMapFile));
-    if (f instanceof TFile) await MarkdownRenderer.render(this.app, await v.cachedRead(f), el.createDiv({ cls: 'core-fm-own' }), f.path, this);
+    if (f instanceof TFile) await MarkdownRenderer.render(this.app, await v.cachedRead(f), el.createDiv({ cls: 'corpus-fm-own' }), f.path, this);
     this.contentEl.empty(); this.contentEl.appendChild(el);
   }
 }
@@ -2219,7 +2219,7 @@ class TextModal extends Modal {
   constructor(app, title, placeholder, onDone, value = '') { super(app); this.t = title; this.ph = placeholder; this.onDone = onDone; this.value = value; this.done = false; }
   onOpen() {
     this.titleEl.setText(this.t);
-    const input = this.contentEl.createEl('input', { type: 'text', cls: 'core-input', attr: { placeholder: this.ph } });
+    const input = this.contentEl.createEl('input', { type: 'text', cls: 'corpus-input', attr: { placeholder: this.ph } });
     input.value = this.value;
     input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); this.done = true; const v = input.value.trim(); this.close(); this.onDone(v); } });
     setTimeout(() => input.focus(), 0);
@@ -2255,15 +2255,15 @@ class StepsModal extends Modal {
     const span = Math.max(1, Math.round((isoDate(this.date) - t0) / 86400000));
     const steps = [['argument settled', 0.4], ['reader draft', 0.6], ['sent to a reader', 0.7], ['error pass', 0.9]]
       .map(([w, f]) => ({ what: w, date: day(addDays(t0, Math.round(span * f))), keep: true }));
-    const box = this.contentEl.createDiv({ cls: 'core-steps' });
+    const box = this.contentEl.createDiv({ cls: 'corpus-steps' });
     for (const s of steps) {
-      const r = box.createDiv({ cls: 'core-step' });
+      const r = box.createDiv({ cls: 'corpus-step' });
       const cb = r.createEl('input', { type: 'checkbox' }); cb.checked = true; cb.onchange = () => { s.keep = cb.checked; };
-      const di = r.createEl('input', { type: 'text', cls: 'core-ml-date', value: s.date });
+      const di = r.createEl('input', { type: 'text', cls: 'corpus-ml-date', value: s.date });
       di.onchange = () => { const v = parseDue(di.value); if (v) { s.date = v; di.value = v; } else new Notice('Date not understood'); };
       const wi = r.createEl('input', { type: 'text', value: s.what }); wi.onchange = () => { s.what = wi.value.trim(); };
     }
-    this.contentEl.createDiv({ cls: 'core-dim core-small', text: 'Proposed at 40%, 60%, 70% and 90% of the time left. Edit, untick, or close to discard.' });
+    this.contentEl.createDiv({ cls: 'corpus-dim corpus-small', text: 'Proposed at 40%, 60%, 70% and 90% of the time left. Edit, untick, or close to discard.' });
     const b = this.contentEl.createEl('button', { text: 'Keep the ticked dates', cls: 'mod-cta' });
     b.onclick = async () => {
       const kept = steps.filter(s => s.keep && s.what);
@@ -2280,8 +2280,8 @@ class FileSourceModal extends Modal {
   onOpen() {
     const P = this.plugin.pieces, g = this.g;
     this.titleEl.setText('File this source');
-    this.contentEl.createDiv({ cls: 'core-dim core-small', text: this.file.path });
-    const field = (label, key, hint) => new Setting(this.contentEl).setName(label).setDesc(hint || '').addText(t => { t.setValue(g[key] || ''); t.inputEl.addClass('core-wide'); t.onChange(v => { g[key] = v; }); });
+    this.contentEl.createDiv({ cls: 'corpus-dim corpus-small', text: this.file.path });
+    const field = (label, key, hint) => new Setting(this.contentEl).setName(label).setDesc(hint || '').addText(t => { t.setValue(g[key] || ''); t.inputEl.addClass('corpus-wide'); t.onChange(v => { g[key] = v; }); });
     field('Name', 'name', 'Surname, First. Year Title — proposed from the file, check it');
     field('Venue', 'venue'); field('Volume', 'volume'); field('Issue', 'issue'); field('Identifier', 'identifier', 'DOI, ISBN or URL');
     const pieces = [...P.all(), 'Shared'];
@@ -2311,7 +2311,7 @@ class FileSourceModal extends Modal {
 class SortModal extends Modal {
   constructor(app, plugin, files) { super(app); this.plugin = plugin; this.files = files; this.i = 0; this.busy = false; }
   onOpen() {
-    this.modalEl.addClass('core-sort');
+    this.modalEl.addClass('corpus-sort');
     this.handler = e => this.key(e);
     this.modalEl.addEventListener('keydown', this.handler);
     this.modalEl.tabIndex = 0;
@@ -2325,11 +2325,11 @@ class SortModal extends Modal {
     const f = this.f;
     this.titleEl.setText(`Inbox ${this.i + 1} of ${this.files.length} · ${f.basename}`);
     const body = await this.app.vault.read(f);
-    await MarkdownRenderer.render(this.app, body.trim() || '*empty*', el.createDiv({ cls: 'core-sort-body' }), f.path, this.plugin);
-    if (f.sentTo && f.sentTo.length) el.createDiv({ cls: 'core-dim core-small', text: 'Sent: ' + f.sentTo.join(', ') });
-    const keys = el.createDiv({ cls: 'core-sort-keys' });
+    await MarkdownRenderer.render(this.app, body.trim() || '*empty*', el.createDiv({ cls: 'corpus-sort-body' }), f.path, this.plugin);
+    if (f.sentTo && f.sentTo.length) el.createDiv({ cls: 'corpus-dim corpus-small', text: 'Sent: ' + f.sentTo.join(', ') });
+    const keys = el.createDiv({ cls: 'corpus-sort-keys' });
     for (const [k, t] of [['p', 'piece notes'], ['o', 'pool'], ['s', 'source notes'], ['c', 'concepts'], ['m', 'Massline'], ['d', 'dated, to the calendar'], ['e', 'edit'], ['→', 'next'], ['←', 'back'], ['Esc', 'stop']]) {
-      const s = keys.createSpan({ cls: 'core-key' }); s.createEl('kbd', { text: k }); s.appendText(' ' + t);
+      const s = keys.createSpan({ cls: 'corpus-key' }); s.createEl('kbd', { text: k }); s.appendText(' ' + t);
     }
   }
   async key(e) {
@@ -2544,7 +2544,7 @@ async function bkCopy(S, T, p) {
 /** Rename a to b; a change of letter case alone goes through a temporary name (Windows ignores case). */
 async function bkRename(a, b) {
   const fs = require('fs');
-  if (a !== b && a.toLowerCase() === b.toLowerCase()) { const tmp = b + '.core-rename-' + Date.now(); await fs.promises.rename(a, tmp); await fs.promises.rename(tmp, b); }
+  if (a !== b && a.toLowerCase() === b.toLowerCase()) { const tmp = b + '.corpus-rename-' + Date.now(); await fs.promises.rename(a, tmp); await fs.promises.rename(tmp, b); }
   else await fs.promises.rename(a, b);
 }
 /** Move a folder to b in one rename; if b is already there, merge into it. */
@@ -2655,8 +2655,8 @@ module.exports = class Core extends Plugin {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
     if (this.settings.metaDeskFile === '1_Writing/1_Desk/_Desk.md') this.settings.metaDeskFile = DEFAULT_SETTINGS.metaDeskFile;   // moved in the December reorganisation
     this.log(`onload: Obsidian ${obsidian.apiVersion || '?'}, codemirror=${!!cmView}`);
-    this.registerDomEvent(window, 'error', e => { const st = String(e.error && e.error.stack || e.message); if (/plugins[\\/]core[\\/]/.test(st)) this.log('window error: ' + st); });
-    this.registerDomEvent(window, 'unhandledrejection', e => { const st = String(e.reason && e.reason.stack || e.reason); if (/plugins[\\/]core[\\/]/.test(st)) this.log('unhandled rejection: ' + st); });
+    this.registerDomEvent(window, 'error', e => { const st = String(e.error && e.error.stack || e.message); if (/plugins[\\/]corpus-o[\\/]/.test(st)) this.log('window error: ' + st); });
+    this.registerDomEvent(window, 'unhandledrejection', e => { const st = String(e.reason && e.reason.stack || e.reason); if (/plugins[\\/]corpus-o[\\/]/.test(st)) this.log('unhandled rejection: ' + st); });
     this.setupPdfMenu();
     this.pieces = new Pieces(this);
     this.marks = new Map();          // draft path -> Set of snapshot sentences, while change marks are on
@@ -2664,7 +2664,7 @@ module.exports = class Core extends Plugin {
     this.errorPass = null;
     this.draftOnly = null;
     this.massline = this.makeMassline();
-    window.__coreMassline = {
+    window.__corpusMassline = {
       get: async () => ({ value: JSON.stringify((await this.massline.load()) || []) }),
       set: async (k, v) => {
         const f = this.massline.file(); if (!f) return;
@@ -2694,14 +2694,14 @@ module.exports = class Core extends Plugin {
     this.addSettingTab(new NaSettingTab(this.app, this));
     const ext = buildChangeMarks(this);
     if (ext) this.registerEditorExtension(ext);
-    this.statusEl = this.addStatusBarItem(); this.statusEl.addClass('core-status');
-    this.propsEl = this.addStatusBarItem(); this.propsEl.addClass('core-props-toggle');
+    this.statusEl = this.addStatusBarItem(); this.statusEl.addClass('corpus-status');
+    this.propsEl = this.addStatusBarItem(); this.propsEl.addClass('corpus-props-toggle');
     this.propsEl.onclick = () => this.togglePropsEmpty();
     this.propsEl.setAttr('aria-label', 'Show or hide empty properties');
     this.drawPropsToggle();
     this.addRibbonIcon('layout-dashboard', 'Open the desk', () => this.openDesk());
 
-    this.registerObsidianProtocolHandler('core', async params => {
+    const openPara = async params => {
       const f = this.app.vault.getAbstractFileByPath(params.file || '');
       if (!(f instanceof TFile)) return new Notice('Not found: ' + params.file);
       const p = sentencesOf(await this.app.vault.read(f)).find(s => s.para === +params.para);
@@ -2710,7 +2710,9 @@ module.exports = class Core extends Plugin {
         const ed = leaf.view.editor;
         ed.setCursor(ed.offsetToPos(p.from)); ed.scrollIntoView({ from: ed.offsetToPos(p.from), to: ed.offsetToPos(p.to) }, true);
       }
-    });
+    };
+    this.registerObsidianProtocolHandler('corpus-o', openPara);
+    this.registerObsidianProtocolHandler('core', openPara);   // links written before the rename to corpus.o
 
     this.commands();
 
@@ -2753,7 +2755,7 @@ module.exports = class Core extends Plugin {
     });
   }
 
-  onunload() { this.teardownPdfMenu(); document.body.removeClass('core-show-empty-props'); delete window.__coreMassline; if (this.globalKey) try { this.globalKey.unregister(this.globalKeyName); } catch (_) {} }
+  onunload() { this.teardownPdfMenu(); document.body.removeClass('corpus-show-empty-props'); delete window.__corpusMassline; if (this.globalKey) try { this.globalKey.unregister(this.globalKeyName); } catch (_) {} }
   async saveSettings() { await this.saveData(this.settings); }
 
   // ------------------------------------------------------------ the timer: one plain countdown, shown in a tab whose title ticks
@@ -2774,7 +2776,7 @@ module.exports = class Core extends Plugin {
       try {
         if (typeof leaf.updateHeader === 'function') leaf.updateHeader();
         if (leaf.tabHeaderInnerTitleEl) leaf.tabHeaderInnerTitleEl.setText(label);
-        if (leaf.tabHeaderEl) leaf.tabHeaderEl.toggleClass('core-timer-red', red);
+        if (leaf.tabHeaderEl) leaf.tabHeaderEl.toggleClass('corpus-timer-red', red);
         if (leaf.view instanceof TimerView) redraw ? leaf.view.render() : leaf.view.tickDigits();
       } catch (_) {}
     }
@@ -2797,8 +2799,8 @@ module.exports = class Core extends Plugin {
     this.app.workspace.getLeavesOfType('empty').forEach(leaf => {
       const root = leaf.view && leaf.view.contentEl;
       const list = root && root.querySelector('.empty-state-action-list');
-      if (!list || list.querySelector('.core-timer-action')) return;
-      const a = list.createDiv({ cls: 'empty-state-action core-timer-action', text: 'Timer' });
+      if (!list || list.querySelector('.corpus-timer-action')) return;
+      const a = list.createDiv({ cls: 'empty-state-action corpus-timer-action', text: 'Timer' });
       a.onclick = async () => {
         const ws = this.app.workspace, have = this.timerLeaves()[0];
         if (have) { leaf.detach(); ws.revealLeaf(have); return; }
@@ -2935,7 +2937,7 @@ module.exports = class Core extends Plugin {
     return leaves.map(l => l.view).filter(v => v instanceof PiecePanel);
   }
   // ---- backup (the engine is above the plugin class, under "backup")
-  backupManifestPath() { return require('path').join(this.app.vault.adapter.getBasePath(), this.app.vault.configDir, 'plugins', 'core', 'backup-manifest.json'); }
+  backupManifestPath() { return require('path').join(this.app.vault.adapter.getBasePath(), this.manifest.dir, 'backup-manifest.json'); }
   /** Obsidian saw a rename or move: keep it for the next backup and write it in the running backup log. */
   noteBackupRename(f, old) {
     const j = this.settings.backupJournal || (this.settings.backupJournal = []);
@@ -3021,10 +3023,10 @@ module.exports = class Core extends Plugin {
     } finally { this.backingUp = false; }
   }
 
-  /** Append a line to .obsidian/plugins/core/log.txt (for diagnosis; kept short). */
+  /** Append a line to .obsidian/plugins/corpus-o/log.txt (for diagnosis; kept short). */
   log(msg) {
     try {
-      const p = `${this.app.vault.configDir}/plugins/core/log.txt`;
+      const p = `${this.manifest.dir}/log.txt`;
       const line = `${new Date().toISOString()} ${msg}\n`;
       this._logq = (this._logq || Promise.resolve()).then(async () => {
         const a = this.app.vault.adapter;
@@ -3093,7 +3095,7 @@ module.exports = class Core extends Plugin {
     out.push({ label: 'Applications', desk: 'applications' });
     return out;
   }
-  /** Remember where a Massline entry leads (kept in CORE's data, so the Massline text stays as you wrote it). */
+  /** Remember where a Massline entry leads (kept in corpus.o's data, so the Massline text stays as you wrote it). */
   async setEntryLink(text, link) {
     const T = this.settings.touch || (this.settings.touch = { ml: {}, files: {} });
     (T.links || (T.links = {}))[String(text).toLowerCase()] = link;
@@ -3132,7 +3134,7 @@ module.exports = class Core extends Plugin {
     await left.openFile(pdf);
     const right = ws.createLeafBySplit(left, 'vertical');
     await right.openFile(f, { state: { mode: 'source' }, active: true });
-    if (right.view && right.view.containerEl) right.view.containerEl.addClass('core-annotating');
+    if (right.view && right.view.containerEl) right.view.containerEl.addClass('corpus-annotating');
     this.annotPair = { pdfLeaf: left, noteLeaf: right, note: f.path };
     ws.setActiveLeaf(right, { focus: true });
     const ed = right.view && right.view.editor;
@@ -3153,15 +3155,15 @@ module.exports = class Core extends Plugin {
     const v = leaf && leaf.view;
     if (!(v instanceof MarkdownView)) return;
     const has = !!this.pdfOf(v.file);
-    if (has && !v.__coreAnnot) v.__coreAnnot = v.addAction('columns-2', 'Annotate side by side', () => this.annotate(v.file));
-    else if (!has && v.__coreAnnot) { v.__coreAnnot.remove(); v.__coreAnnot = null; }
-    if (v.containerEl) v.containerEl.toggleClass('core-annotating', !!(this.annotPair && this.annotPair.noteLeaf === leaf && v.file && v.file.path === this.annotPair.note));
+    if (has && !v.__corpusAnnot) v.__corpusAnnot = v.addAction('columns-2', 'Annotate side by side', () => this.annotate(v.file));
+    else if (!has && v.__corpusAnnot) { v.__corpusAnnot.remove(); v.__corpusAnnot = null; }
+    if (v.containerEl) v.containerEl.toggleClass('corpus-annotating', !!(this.annotPair && this.annotPair.noteLeaf === leaf && v.file && v.file.path === this.annotPair.note));
   }
 
   // ------------------------------------------------------------ right-click in the PDF viewer
   // With text selected in a PDF, the right-click menu gains: Copy text to note, Search dictat, Search kodex.
   // The items are added to Obsidian's own menu by wrapping Menu.showAtMouseEvent / showAtPosition for the moment
-  // after a right-click on selected PDF text; if Obsidian's menu never passes through those, CORE shows its own
+  // after a right-click on selected PDF text; if Obsidian's menu never passes through those, corpus.o shows its own
   // small menu instead (and writes a line to log.txt saying so).
 
   /** Text selected in a PDF, tidied: broken lines joined, hyphenated words mended, ligatures and stray spaces fixed. */
@@ -3223,7 +3225,7 @@ module.exports = class Core extends Plugin {
     setTimeout(() => {
       if (ctx.done || this.pdfCtx !== ctx || !this.pdfMenuOn) return;
       ctx.done = true; this.pdfCtx = null;
-      this.log('pdf menu: Obsidian\'s menu did not pass through the hooked methods; showing CORE\'s own menu');
+      this.log('pdf menu: Obsidian\'s menu did not pass through the hooked methods; showing corpus.o\'s own menu');
       const menu = new obsidian.Menu();
       menu.addItem(i => i.setTitle('Copy').setIcon('copy').onClick(() => navigator.clipboard.writeText(raw)));
       menu.addSeparator();
@@ -3582,10 +3584,10 @@ module.exports = class Core extends Plugin {
     return f;
   }
   projectButtons(el, sourcePath) {
-    const row = el.createDiv({ cls: 'core-project-btns' });
+    const row = el.createDiv({ cls: 'corpus-project-btns' });
     const sub = row.createEl('button', { cls: 'mod-cta', text: 'Submit: open in Claude' });
     const save = row.createEl('button', { text: 'Save the LLM\'s answer as the project' });
-    const msg = el.createDiv({ cls: 'core-box-sub' });
+    const msg = el.createDiv({ cls: 'corpus-box-sub' });
     sub.onclick = async () => {
       const f = this.app.vault.getAbstractFileByPath(sourcePath);
       if (!(f instanceof TFile)) return;
@@ -3762,7 +3764,7 @@ module.exports = class Core extends Plugin {
   /** Empty properties hidden or shown, by the button in the status bar or the command. */
   drawPropsToggle() {
     const on = !!this.settings.showEmptyProps;
-    document.body.toggleClass('core-show-empty-props', on);
+    document.body.toggleClass('corpus-show-empty-props', on);
     if (this.propsEl) this.propsEl.setText(on ? 'Empty properties: shown' : 'Empty properties: hidden');
   }
   async togglePropsEmpty() { this.settings.showEmptyProps = !this.settings.showEmptyProps; await this.saveSettings(); this.drawPropsToggle(); }
@@ -3901,7 +3903,7 @@ module.exports = class Core extends Plugin {
   }
   async toggleBrief() {
     const v = await this.showPanel(true);
-    if (!(v instanceof PiecePanel)) return new Notice('The piece panel did not load; see .obsidian/plugins/core/log.txt');
+    if (!(v instanceof PiecePanel)) return new Notice('The piece panel did not load; see .obsidian/plugins/corpus-o/log.txt');
     if (!v.piece) return this.withPiece(n => { v.piece = n; v.showBrief = true; v.render(); });
     v.showBrief = !v.showBrief; v.render();
   }
@@ -4045,7 +4047,7 @@ module.exports = class Core extends Plugin {
   async tomorrowProfileText() {
     const f = await this.ensureFile(this.settings.tomorrowProfile, TOMORROW_PROFILE);
     const strip = t => String(t).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
-    const lines = strip(await this.app.vault.read(f)).replace(/^\*CORE puts this note[^\n]*\n?/m, '').split(/\r?\n/);
+    const lines = strip(await this.app.vault.read(f)).replace(/^\*(?:CORE|corpus\.o) puts this note[^\n]*\n?/m, '').split(/\r?\n/);
     const out = [];
     for (const l of lines) {
       const m = /^\s*!\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]\s*$/.exec(l);
@@ -4426,7 +4428,7 @@ module.exports = class Core extends Plugin {
         if (w) { w.show(); w.focus(); }
         this.capture();
       });
-      if (ok) { this.globalKey = remote.globalShortcut; this.globalKeyName = key; console.log('CORE: global capture on Ctrl+Alt+N'); }
+      if (ok) { this.globalKey = remote.globalShortcut; this.globalKeyName = key; console.log('corpus.o: global capture on Ctrl+Alt+N'); }
     } catch (_) {}
   }
   sortInbox() {
@@ -4542,7 +4544,7 @@ module.exports = class Core extends Plugin {
       if (author || title) g.name = cleanName(`${author ? rstripChars(author, '.') + '. ' : ''}${year ? year + ' ' : ''}${title || f.basename}`);
       const venue = /(?:Journal|Review|Annals|Bulletin)\s+of\s+(?:the\s+)?[A-Z][\w&-]*(?:\s+(?:and\s+|&\s+)?[A-Z][\w&-]*)*|(?:[A-Z][\w&-]+\s){1,5}(?:Journal|Review|Quarterly|Studies)\b/.exec(text.slice(0, 1500));
       if (venue) g.venue = venue[0].trim();
-    } catch (e) { console.warn('CORE: could not read PDF metadata', e); }
+    } catch (e) { console.warn('corpus.o: could not read PDF metadata', e); }
     return g;
   }
   async shareSource() {
@@ -4617,7 +4619,7 @@ module.exports = class Core extends Plugin {
       const s = this.draftOnly; this.draftOnly = null;
       if (s.layout) ws.changeLayout(s.layout);
       else { if (!s.left) ws.leftSplit.expand(); if (!s.right) ws.rightSplit.expand(); }
-      document.body.removeClass('core-draft-only');
+      document.body.removeClass('corpus-draft-only');
       return;
     }
     const leaf = ws.getMostRecentLeaf();
@@ -4627,7 +4629,7 @@ module.exports = class Core extends Plugin {
     const others = [];
     ws.iterateRootLeaves(l => { if (l !== leaf) others.push(l); });
     others.forEach(l => l.detach());
-    document.body.addClass('core-draft-only');
+    document.body.addClass('corpus-draft-only');
     ws.setActiveLeaf(leaf, { focus: true });
   }
 
@@ -4639,7 +4641,7 @@ module.exports = class Core extends Plugin {
     paras.forEach((p, pi) => {
       if (/^#{1,6}\s/.test(p)) { lines.push('', `## ${p.replace(/^#+\s*/, '')}`, ''); return; }
       const words = p.replace(/[*_>`[\]]/g, '').split(/\s+/).slice(0, 8).join(' ');
-      lines.push(`- [¶${pi + 1}](obsidian://core?vault=${enc(this.app.vault.getName())}&file=${enc(draft.path)}&para=${pi}) *${words}…* — `);
+      lines.push(`- [¶${pi + 1}](obsidian://corpus-o?vault=${enc(this.app.vault.getName())}&file=${enc(draft.path)}&para=${pi}) *${words}…* — `);
     });
     const dir = await this.pieces.subEnsure(n, 'Notes');
     await this.pieces.ensureFolder(dir);
@@ -4760,7 +4762,7 @@ module.exports = class Core extends Plugin {
       }
     }
     if (!cands.length) return new Notice('No quoted lines in this piece\'s source notes yet: lines in quotation marks, > lines, or evidence: lines.');
-    const c = await pick(this.app, cands, 'Quotation', (c, el) => { el.createDiv({ text: c.q.slice(0, 240) }); el.createDiv({ cls: 'core-dim core-small', text: `${c.file.basename}${c.page ? ', p. ' + c.page : ''}` }); });
+    const c = await pick(this.app, cands, 'Quotation', (c, el) => { el.createDiv({ text: c.q.slice(0, 240) }); el.createDiv({ cls: 'corpus-dim corpus-small', text: `${c.file.basename}${c.page ? ', p. ' + c.page : ''}` }); });
     if (!c) return;
     const ref = [citeAuthor(c.au), c.yr || 'n.d.'].filter(Boolean).join(' ') + (c.page ? ', ' + c.page : '');
     ed.replaceSelection(`“${c.q.replace(/^[“"]|[”"]$/g, '')}” ([[${c.file.path}|${ref}]])`);
@@ -4801,7 +4803,7 @@ module.exports = class Core extends Plugin {
     const base = this.app.vault.adapter.getBasePath();
     let text = await this.app.vault.read(draft);
     text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, (a, b) => b.split('/').pop()).replace(/\s\^[\w-]+$/gm, '');
-    const tmp = path.join(os.tmpdir(), `core-${Date.now()}.md`);
+    const tmp = path.join(os.tmpdir(), `corpus-${Date.now()}.md`);
     fs.writeFileSync(tmp, text, 'utf8');
     const outRel = normalizePath(`${draft.parent.path}/${draft.basename} ${day()}.docx`);
     const args = [tmp, '-o', path.join(base, outRel), '--resource-path', path.join(base, draft.parent.path)];
