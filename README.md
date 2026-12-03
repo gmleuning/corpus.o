@@ -32,11 +32,24 @@ All features work the same on the laptop. On a phone or tablet:
 | Ask Claude, Tweak, the prompt buttons | Opens `https://claude.ai/new?q=…` instead of `claude://…`, and the prompt is still copied to the clipboard. Whether Android hands this to the Claude app or the browser is untested |
 | Backup to Google Drive | Hidden. Renames made on the phone are still journaled, so the laptop's next backup replays them, provided `data.json` syncs |
 | Desk scripts (Scripts menu, Scripts box, review, new sources) | Hidden |
+| Ingest a folder | Works, and is the phone's way to bring in files (see below). Shown as `ingest` on the desk and `Ingest a folder` on the Sources desk |
 | Export to Word (Pandoc) | Hidden |
 | Global capture key (Ctrl+Alt+N) | Off |
 | Layout | Phone styles at the end of `styles.css`: one column, smaller top bar |
 
 The code is the same single `main.js`, with a `DESKTOP` flag (from Obsidian's `Platform.isDesktopApp`) guarding the features listed above. Node and Electron modules are loaded only inside those functions, so the plugin loads on mobile.
+
+## Ingest a folder
+
+On Android, Obsidian keeps the vault where file managers and other apps can't drop files. **Ingest a folder** (command, Sources desk button, or `ingest` on the phone's desk) copies files from the device into the vault. It shows what each file will become, and nothing is copied until you press Ingest.
+
+- **Source note + PDF.** A note that links a PDF (`file: "[[X.pdf]]"`, `![[X.pdf]]` or `[…](X.pdf)`) is read as a source note. If that PDF was picked too, the two go in as a pair: the note to the Sources tray, the PDF to the named-PDF folder (`0_Sources/0_0 RAWTEXT/_TEXT` by default, new setting). If the PDF has to take another name, or was linked by a subfolder path, the note's links are rewritten so it still opens side by side. If an identical PDF (same name and size) is already in the vault, it isn't copied again.
+- **Source note alone.** Goes to the Sources tray. The list says whether its PDF is already in the vault.
+- **PDF alone.** Goes to RAWPDF for New sources on the laptop. If a note in the vault already links to a PDF of that name, the PDF goes to the named-PDF folder instead, so the link works.
+- **Other notes** go to the Inbox. **Other source files** (epub, docx…) go to RAWPDF. Hidden folders such as `.obsidian` are skipped, and so are files of other types.
+- A note whose name is already in the vault, or a file already in the vault with the same size, starts unticked.
+
+On Android the folder picker may only offer single files. In that case, tap **Choose files**, open the folder and select all. Not yet tried on the phone.
 
 Never commit `data.json`, `log.txt` or the backup manifest. `.gitignore` excludes them.
 
