@@ -57,6 +57,7 @@ const DEFAULT_SETTINGS = {
   metaDeskFile: '1_Writing/_WritingDesk/_WritingDesk.md',
   sourceTray: '0_Sources/_SourceDesk',
   rawPdfFolder: '0_Sources/0_0 RAWTEXT/_RAW/RAWPDF',
+  textFolder: '0_Sources/0_0 RAWTEXT/_TEXT',
   researchFolder: '2_Research',
   applicationsFolder: '3_Applications',
   projectsFolder: '_Dome/_Projects',
@@ -1122,7 +1123,7 @@ class DeskView extends ItemView {
     if (seq !== this.renderSeq) return;
     // ---- right: the yellow links, the write arrow, then the calendar (the desks are in the left sidebar panel)
     const right = createDiv();
-    const yl = yellowLinks(right, [['new piece', () => plugin.newPiece()], ...(DESKTOP ? [['review', () => plugin.runScriptNamed('review')], ['new sources', () => plugin.runScriptNamed('source')], ['backup', () => plugin.backup()]] : [])]);
+    const yl = yellowLinks(right, [['new piece', () => plugin.newPiece()], ...(DESKTOP ? [['review', () => plugin.runScriptNamed('review')], ['new sources', () => plugin.runScriptNamed('source')], ['backup', () => plugin.backup()]] : [['ingest', () => plugin.ingestFolder()]])]);
     if (DESKTOP) yl.lastElementChild.title = plugin.settings.lastBackup ? 'Last backup ' + bkWhen(plugin.settings.lastBackup) : 'Not backed up yet';
     right.createDiv({ cls: 'corpus-rule' });
     const play = right.createDiv({ cls: 'corpus-play' });
@@ -1228,8 +1229,9 @@ class AreaDeskView extends ItemView {
       for (const f of fixes.xpub.slice(0, 40)) this.noteEntry(left, f, f.parent.path);
       if (fixes.xpub.length > 40) left.createDiv({ cls: 'corpus-col-foot', text: `and ${fixes.xpub.length - 40} more` });
       right.createDiv({ cls: 'corpus-sub-h', text: `RAWPDF · ${fixes.raw.length} PDFs waiting` });
-      if (DESKTOP) { const rb = right.createDiv({ cls: 'corpus-btns' });
-      const go = rb.createEl('button', { cls: 'corpus-btn', text: 'New sources' }); go.onclick = () => plugin.runScriptNamed('source'); }
+      const rb = right.createDiv({ cls: 'corpus-btns' });
+      if (DESKTOP) { const go = rb.createEl('button', { cls: 'corpus-btn', text: 'New sources' }); go.onclick = () => plugin.runScriptNamed('source'); }
+      const ing = rb.createEl('button', { cls: 'corpus-btn', text: 'Ingest a folder' }); ing.onclick = () => plugin.ingestFolder();
       right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
       this.folderButtons(right, S.sourcesFolder);
     } else if (kind === 'research' && !arg) {
@@ -2307,6 +2309,83 @@ class FileSourceModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+/** PDF link targets in a note's text, in order: wikilinks and embeds ([[X.pdf]], ![[X.pdf|…]]), then markdown links ([…](X.pdf)). */
+function pdfLinksIn(text) {
+  const out = []; let m;
+  const wiki = /\[\[([^\]|#]+?\.pdf)\s*(?:[|#][^\]]*)?\]\]/gi, md = /\]\(\s*<?([^)>]+?\.pdf)>?\s*\)/gi;
+  while ((m = wiki.exec(text))) out.push(m[1].trim());
+  while ((m = md.exec(text))) if (!/^[a-z]+:\/\//i.test(m[1])) out.push(m[1].trim());
+  return out;
+}
+/** "sub/My%20Paper.pdf" -> "My Paper.pdf" */
+const linkFileName = p => { let s = String(p).split('/').pop(); try { s = decodeURIComponent(s); } catch (_) {} return s; };
+const extOf = name => ((/\.([^.\/]+)$/.exec(name) || [])[1] || '').toLowerCase();
+
+/**
+ * Ingest a folder: copies files from the device into the vault, for the phone, where Obsidian keeps the vault
+ * where other apps cannot drop files. A note that links a PDF is a source note; when that PDF is in the same
+ * pick, the two go in as a pair (note to the sources tray, PDF to the named-PDF folder, link kept working).
+ */
+class IngestModal extends Modal {
+  constructor(app, plugin) { super(app); this.plugin = plugin; this.rows = null; this.skipped = []; }
+  onOpen() {
+    this.modalEl.addClass('corpus-intake');
+    this.titleEl.setText('Ingest a folder');
+    const c = this.contentEl;
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: 'Copies files from this device into the vault. A note that links a PDF is read as a source note and goes in with its PDF. Nothing is copied until you press Ingest.' });
+    const btns = c.createDiv({ cls: 'corpus-btns corpus-ingest-pick' });
+    const input = (dir) => {
+      const i = c.createEl('input', { type: 'file' }); i.multiple = true; i.style.display = 'none';
+      if (dir) { i.webkitdirectory = true; i.setAttribute('webkitdirectory', ''); }
+      i.onchange = async () => { const fs = [...(i.files || [])]; i.value = ''; if (fs.length) await this.load(fs); };
+      return i;
+    };
+    const di = input(true), fi = input(false);
+    btns.createEl('button', { cls: 'corpus-btn', text: 'Choose a folder' }).onclick = () => di.click();
+    btns.createEl('button', { cls: 'corpus-btn', text: 'Choose files' }).onclick = () => fi.click();
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: 'If the folder picker only offers single files (Android often does), choose files, open the folder and select all.' });
+    this.body = c.createDiv();
+  }
+  async load(files) {
+    this.body.empty(); this.body.createDiv({ cls: 'corpus-dim', text: `Reading ${files.length} files…` });
+    try { const p = await this.plugin.planIngest(files); this.rows = p.rows; this.skipped = p.skipped; }
+    catch (e) { this.plugin.log('ingest plan failed: ' + (e && e.stack || e)); this.body.empty(); this.body.createDiv({ text: 'Could not read the files: ' + (e && e.message || e) }); return; }
+    this.draw();
+  }
+  draw() {
+    const el = this.body, rows = this.rows; el.empty();
+    const n = k => rows.filter(r => r.kind === k).length;
+    const parts = [[n('pair'), 'source note with its PDF', 'source notes with their PDFs'], [n('source'), 'source note without its PDF', 'source notes without their PDFs'],
+      [n('pdf'), 'PDF on its own', 'PDFs on their own'], [n('note'), 'other note', 'other notes'], [n('other'), 'other source file', 'other source files']]
+      .filter(([k]) => k).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
+    el.createDiv({ cls: 'corpus-sub-h', text: parts.join(' · ') || 'Nothing to take in these files.' });
+    const bar = el.createDiv({ cls: 'corpus-intake-bar' });
+    const all = bar.createEl('a', { text: 'tick all' }); all.onclick = () => { rows.forEach(r => r.on = !r.why.length); this.draw(); };
+    bar.appendText(' · ');
+    const none = bar.createEl('a', { text: 'tick none' }); none.onclick = () => { rows.forEach(r => r.on = false); this.draw(); };
+    if (this.skipped.length) { bar.appendText(' · '); const sk = bar.createEl('a', { text: `${this.skipped.length} not taken` }); sk.onclick = () => { this.showSkipped = !this.showSkipped; this.draw(); }; }
+    const list = el.createDiv({ cls: 'corpus-intake-list' });
+    if (this.showSkipped) { const s = list.createDiv({ cls: 'corpus-intake-skipped' }); for (const x of this.skipped) s.createDiv({ text: x }); }
+    for (const r of rows) {
+      const row = list.createDiv({ cls: 'corpus-intake-row' + (r.on ? '' : ' corpus-off') });
+      const top = row.createDiv({ cls: 'corpus-intake-top' });
+      const cb = top.createEl('input', { type: 'checkbox' }); cb.checked = r.on; cb.onchange = () => { r.on = cb.checked; row.toggleClass('corpus-off', !r.on); };
+      const nm = top.createDiv({ cls: 'corpus-intake-name' });
+      nm.createDiv({ text: r.title });
+      nm.createDiv({ cls: 'corpus-dim corpus-small', text: r.desc + (r.why.length ? ' · ' + r.why.join('; ') : '') });
+      nm.onclick = () => { cb.checked = r.on = !r.on; row.toggleClass('corpus-off', !r.on); };
+    }
+    const go = el.createEl('button', { cls: 'mod-cta', text: 'Ingest the ticked files' });
+    go.onclick = async () => {
+      go.disabled = true; go.setText('Copying…');
+      const res = await this.plugin.runIngest(rows.filter(r => r.on));
+      this.close();
+      new Notice(res, 12000);
+    };
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
 /** Sort inbox: one note at a time, single keys send it on. */
 class SortModal extends Modal {
   constructor(app, plugin, files) { super(app); this.plugin = plugin; this.files = files; this.i = 0; this.busy = false; }
@@ -2368,6 +2447,7 @@ class NaSettingTab extends PluginSettingTab {
     field('reviewFolder', 'Review folder', 'Where the review script writes its prompts.');
     field('sourceTray', 'Sources tray', 'New source notes wait here for a topic folder.');
     field('rawPdfFolder', 'RAWPDF folder', 'PDFs waiting for the New sources script.');
+    field('textFolder', 'Named PDFs folder', 'Where New sources puts renamed PDFs; Ingest a folder puts here the PDFs that come with their source note.');
     field('researchFolder', 'Research folder', 'Shown on the Research desk.');
     field('applicationsFolder', 'Applications folder', 'Notes in its Current folder go on the Massline once, by institution and deadline.');
     field('sourcesFolder', 'Sources folder', 'Fieldwork, documents and incoming PDFs.');
@@ -2905,6 +2985,7 @@ module.exports = class Core extends Plugin {
     C('capture', 'Capture a note', () => this.capture());
     C('sort-inbox', 'Sort the inbox', () => this.sortInbox());
     C('file-source', 'File this source', () => this.fileSource());
+    C('ingest-folder', 'Ingest a folder (source notes with their PDFs)', () => this.ingestFolder());
     C('share-source', 'Share this source with another piece', () => this.shareSource());
     C('snapshot', 'Snapshot the draft', () => this.withDraft(async (n, f) => { const l = await ask(this.app, 'Snapshot', 'Label (optional), Enter to save'); if (l !== null) { const s = await this.snapshot(f, l); new Notice('Snapshot: ' + s.basename); } }));
     C('compare', 'Compare the draft with a snapshot', () => this.withDraft(async (n, f) => {
@@ -4577,6 +4658,89 @@ module.exports = class Core extends Plugin {
     }
     await this.setSourceProps(dest, { pieces: [from, to].filter(Boolean) });
     new Notice(`${f.basename} is shared by ${[from, to].filter(Boolean).join(' and ')}`);
+  }
+
+  // ------------------------------------------------------------ ingesting a folder from the device
+  ingestFolder() { new IngestModal(this.app, this).open(); }
+  /**
+   * What each picked file becomes. A note whose text links a PDF (file: property, embed, or markdown link) is a source note:
+   * with that PDF among the picked files it is a pair; the PDF goes to the named-PDF folder and the note's link is rewritten
+   * if the PDF had to take another name. A PDF picked on its own goes to RAWPDF, unless a note in the vault already links to
+   * it, when it goes beside the named PDFs so that link works. Other notes go to the inbox.
+   */
+  async planIngest(list) {
+    const S = this.settings, v = this.app.vault, mc = this.app.metadataCache;
+    const tray = normalizePath(S.sourceTray), text = normalizePath(S.textFolder || DEFAULT_SETTINGS.textFolder), raw = normalizePath(S.rawPdfFolder), inbox = normalizePath(S.inboxFolder);
+    const rel = f => f.webkitRelativePath || f.name, stemOf = n => n.replace(/\.[^.]+$/, '');
+    const files = [], skipped = [];
+    for (const f of list) {
+      if (rel(f).split('/').some(p => p.startsWith('.'))) continue;   // .obsidian, .trash, .DS_Store
+      const e = extOf(f.name);
+      if (e === 'md' || SOURCE_EXT.has(e)) files.push(f); else skipped.push(rel(f));
+    }
+    const picked = new Map();
+    for (const f of files) if (extOf(f.name) === 'pdf' && !picked.has(f.name.toLowerCase())) picked.set(f.name.toLowerCase(), f);
+    const inVault = new Map();
+    for (const f of v.getFiles()) if (f.extension !== 'md' && !inVault.has(f.name.toLowerCase())) inVault.set(f.name.toLowerCase(), f);
+    const noteNames = new Set(v.getMarkdownFiles().map(f => f.basename.toLowerCase()));
+    const awaited = new Set();
+    for (const links of Object.values(mc.unresolvedLinks || {})) for (const l of Object.keys(links)) if (/\.pdf$/i.test(l)) awaited.add(linkFileName(l).toLowerCase());
+    const used = new Set();
+    const free = (dir, stem, ext) => {
+      let p = normalizePath(`${dir}/${stem}.${ext}`);
+      for (let i = 2; v.getAbstractFileByPath(p) || used.has(p.toLowerCase()); i++) p = normalizePath(`${dir}/${stem} ${i}.${ext}`);
+      used.add(p.toLowerCase()); return p;
+    };
+    const rows = [], pairedAs = new Map();
+    for (const f of files.filter(f => extOf(f.name) === 'md')) {
+      const txt = await f.text(), stem = stemOf(f.name), links = pdfLinksIn(txt), why = [];
+      if (noteNames.has(stem.toLowerCase())) why.push('a note of that name is already in the vault');
+      const base = { file: f, text: txt, why, on: !why.length };
+      if (!links.length) { rows.push({ ...base, kind: 'note', notePath: free(inbox, stem, 'md'), title: f.name, desc: `Note · to ${inbox}` }); continue; }
+      const link = links[0], name = linkFileName(link), pdf = picked.get(name.toLowerCase()), have = inVault.get(name.toLowerCase());
+      const notePath = free(tray, stem, 'md');
+      if (pdf && !pairedAs.has(pdf)) {
+        let pdfPath = null, pdfName = name, how;
+        if (have && have.stat.size === pdf.size) { pdfName = have.name; how = 'its PDF is already in the vault, not copied again'; }
+        else { pdfPath = free(text, stemOf(name), 'pdf'); pdfName = pdfPath.split('/').pop(); how = `PDF to ${text}` + (pdfName !== name ? ` as ${pdfName}` : ''); }
+        pairedAs.set(pdf, { name: pdfName, by: stem });
+        rows.push({ ...base, kind: 'pair', link, pdf, pdfPath, pdfName, notePath, title: `${stem}  +  ${name}`, desc: `Source note with its PDF · note to ${tray}, ${how}` });
+      } else if (pdf) {
+        const p = pairedAs.get(pdf);
+        rows.push({ ...base, kind: 'source', link, pdfName: p.name, notePath, title: f.name, desc: `Source note · to ${tray} · its PDF comes in with ${p.by}` });
+      } else {
+        rows.push({ ...base, kind: 'source', link, pdfName: have ? have.name : null, notePath, title: f.name, desc: `Source note · to ${tray} · ${have ? 'its PDF is already in the vault' : `${name} was not among the files picked`}` });
+      }
+    }
+    for (const f of files.filter(f => extOf(f.name) !== 'md' && !pairedAs.has(f))) {
+      const e = extOf(f.name), have = inVault.get(f.name.toLowerCase()), why = [];
+      if (have && have.stat.size === f.size) why.push('already in the vault');
+      if (e === 'pdf' && awaited.has(f.name.toLowerCase()) && !have)
+        rows.push({ kind: 'pdf', pdf: f, pdfPath: free(text, stemOf(f.name), e), why, on: !why.length, title: f.name, desc: `PDF a source note in the vault links to · to ${text}` });
+      else rows.push({ kind: e === 'pdf' ? 'pdf' : 'other', pdf: f, pdfPath: free(raw, stemOf(f.name), e), why, on: !why.length, title: f.name,
+        desc: `${e.toUpperCase()} · to ${raw}${e === 'pdf' && !DESKTOP ? ', for New sources on the laptop' : ''}` });
+    }
+    const order = { pair: 0, source: 1, pdf: 2, note: 3, other: 4 };
+    rows.sort((a, b) => order[a.kind] - order[b.kind] || a.title.localeCompare(b.title));
+    return { rows, skipped };
+  }
+  /** Copy the planned rows into the vault. A pair's note is written only after its PDF is in. */
+  async runIngest(rows) {
+    const v = this.app.vault, fail = [];
+    let notes = 0, others = 0;
+    const put = async (path, data, bin) => { await this.pieces.ensureFolder(path.split('/').slice(0, -1).join('/')); return bin ? v.createBinary(path, data) : v.create(path, data); };
+    for (const r of rows) {
+      try {
+        if (r.pdf && r.pdfPath) { await put(r.pdfPath, await r.pdf.arrayBuffer(), true); others++; }
+        if (r.notePath) {
+          let t = r.text;
+          if (r.link && r.pdfName && r.link !== r.pdfName) t = t.split(r.link).join(/%[0-9a-f]{2}/i.test(r.link) ? encodeURI(r.pdfName) : r.pdfName);
+          await put(r.notePath, t); notes++;
+        }
+      } catch (e) { fail.push(`${r.title}: ${e && e.message || e}`); this.log('ingest failed: ' + r.title + ': ' + (e && e.stack || e)); }
+    }
+    this.refresh();
+    return `Ingested ${notes} note${notes === 1 ? '' : 's'} and ${others} file${others === 1 ? '' : 's'}.` + (fail.length ? ` ${fail.length} failed: ${fail.slice(0, 3).join('; ')}` : '');
   }
 
   // ------------------------------------------------------------ snapshots, compare, change marks
