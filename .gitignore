@@ -1,0 +1,5 @@
+# per-device state: never commit
+data.json
+log.txt
+backup-manifest.json
+*.bak-*
