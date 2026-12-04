@@ -392,6 +392,14 @@
 .corpus-timer-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
 .corpus-timer-in { width: 90px; }
 
+/* ---------------------------------------------------------------- ingest with or without properties, projects, Massline locate */
+.corpus-ingest-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
+.corpus-ingest-choice { border: 1px solid var(--background-modifier-border); border-radius: 6px; padding: 8px 10px; }
+.corpus-ingest-choice.corpus-on { border-color: var(--interactive-accent); box-shadow: 0 0 0 1px var(--interactive-accent); }
+.corpus-ingest-props { margin: 4px 0 8px 24px; padding-left: 8px; border-left: 2px solid var(--background-modifier-border); }
+.corpus-ingest-props .setting-item { padding: 4px 0; }
+.corpus-ml-missing .corpus-btns { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* ---------------------------------------------------------------- phone (Obsidian adds .is-phone on Android/iOS phones) */
 body.is-phone .corpus-page, body.is-phone .corpus-page.corpus-page-wide { padding: 16px 12px 48px; }
 body.is-phone .corpus-cols, body.is-phone .corpus-halves, body.is-phone .corpus-thirds,
@@ -406,3 +414,5 @@ body.is-phone .corpus-bar-link { white-space: nowrap; }
 body.is-phone .corpus-timer-digits { font-size: 56px; }
 body.is-phone .corpus-mlview .corpus-ml-frame { min-height: 70vh; }
 body.is-phone .corpus-cal, body.is-phone .corpus-bcal { font-size: 11px; }
+body.is-phone .corpus-ingest-mode { grid-template-columns: 1fr; }
+body.is-phone .corpus-ingest-props { margin-left: 0; }

@@ -2,7 +2,17 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.5.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+Version 0.6.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+
+## What changed in 0.6.0
+
+- **Projects all live in `_Dome/_Projects`.** Drafts written with Claude go to `_Dome/_Projects/_Drafts` instead of the Sources tray or the Research desk folder, and saving Claude's answer makes the project desk straight away (no separate "make desk" step).
+- **New project** now offers *Make the project desk now* (an empty desk with Aim, Tasks, Key questions, Key ideas) or *Draft it with Claude first*.
+- **Import a project folder**: a folder in the vault is moved into `_Dome/_Projects` (links kept); a folder or files on the device are copied there. A note in it whose name ends in `Desk` becomes the desk page, otherwise one is made. From the Projects list, a desk's Projects heading, the Desks panel, or the command.
+- **Projects button on the main desk** (`projects` among the yellow links): lists open projects, with New and Import. The phone's way in.
+- **Ingest a folder opens with a choice: With properties / Without properties.** With properties, each PDF on its own gets a form (title, author, year, type, journal, identifier; guessed from the PDF) and goes in as a source note in the Sources tray beside its PDF in the named-PDF folder, both named `Surname. Title (Year)`. A single one opens side by side, ready to annotate. Without properties is the old behaviour (RAWPDF).
+- **Source note for a PDF already in the vault**: command, a button on the Sources desk, or click a PDF in the RAWPDF list there.
+- **Massline locate.** When the Massline note or `massline.html` is missing, the Massline tab offers to use a likely match, locate it, or start an empty one. New setting **Massline page** (empty = beside the Massline file); both settings have a Locate button, and the Massline tab has locate buttons in its header.
 
 ## What changed in 0.5.0
 

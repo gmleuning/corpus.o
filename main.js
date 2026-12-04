@@ -66,6 +66,7 @@ const DEFAULT_SETTINGS = {
   inboxFolder: 'Inbox',
   poolFolder: 'Pool',
   masslineFile: '_Dome/_Massline/0_MASSLINE.md',
+  masslineHtml: '',
   pomodoroLog: '_Dome/_Massline/Pomodoros.md',
   fieldMapFile: '_Dome/_Organization/Field map.md',
   errorListFile: '_Dome/_Organization/Error list.md',
@@ -1026,10 +1027,133 @@ class HelpModal extends Modal {
 
 /** Choose any file in the vault. */
 class FileSuggest extends obsidian.FuzzySuggestModal {
-  constructor(app, onPick) { super(app); this.onPick = onPick; this.setPlaceholder('Which file is this for?'); }
-  getItems() { return this.app.vault.getFiles().filter(f => !f.path.includes('/node_modules/')); }
+  constructor(app, onPick, filter, placeholder) { super(app); this.onPick = onPick; this.filter = filter; this.setPlaceholder(placeholder || 'Which file is this for?'); }
+  getItems() { return this.app.vault.getFiles().filter(f => !f.path.includes('/node_modules/') && (!this.filter || this.filter(f))); }
   getItemText(f) { return f.path; }
   onChooseItem(f) { this.onPick(f); }
+}
+/** Choose any folder in the vault. */
+class FolderSuggest extends obsidian.FuzzySuggestModal {
+  constructor(app, onPick, filter, placeholder) { super(app); this.onPick = onPick; this.filter = filter; this.setPlaceholder(placeholder || 'Which folder?'); }
+  getItems() { return this.app.vault.getAllLoadedFiles().filter(f => f instanceof obsidian.TFolder && f.path && f.path !== '/' && !f.path.split('/').some(p => p.startsWith('.')) && (!this.filter || this.filter(f))); }
+  getItemText(f) { return f.path; }
+  onChooseItem(f) { this.onPick(f); }
+}
+
+/** A dropdown of the desks a project can sit on ('' = none, only in the projects list). */
+function deskDropdown(plugin, el, value, onChange) {
+  const s = new Setting(el).setName('Sits on which desk').setDesc('Its project shows on that desk. All projects are kept in ' + plugin.settings.projectsFolder + '.');
+  s.addDropdown(d => { d.addOption('', 'No desk (projects list only)'); for (const c of plugin.deskChoices()) d.addOption(c.desk, c.label); d.setValue(value || ''); d.onChange(onChange); });
+  return s;
+}
+
+/** Every open project, with new and import: the phone's way in, where the sidebars are awkward. */
+class ProjectsModal extends Modal {
+  constructor(app, plugin) { super(app); this.plugin = plugin; }
+  onOpen() {
+    const plugin = this.plugin, c = this.contentEl;
+    this.titleEl.setText('Projects');
+    const btns = c.createDiv({ cls: 'corpus-btns corpus-project-btns' });
+    btns.createEl('button', { cls: 'mod-cta', text: '+ New project' }).onclick = () => { this.close(); new NewProjectModal(this.app, plugin, '').open(); };
+    btns.createEl('button', { cls: 'corpus-btn', text: 'Import a project folder' }).onclick = () => { this.close(); new ImportProjectModal(this.app, plugin, '').open(); };
+    const ps = plugin.projects().filter(p => p.status !== 'done').sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999') || a.title.localeCompare(b.title));
+    if (!ps.length) c.createDiv({ cls: 'corpus-note', text: 'No open projects yet.' });
+    const box = c.createDiv({ cls: 'corpus-box' });
+    for (const p of ps) {
+      const open = p.tasks.filter(x => !x.done);
+      const sub = [p.desk ? plugin.deskName(p.desk) : '', p.deadline ? 'deadline ' + p.deadline : '', `${p.tasks.length - open.length} of ${p.tasks.length} done`].filter(Boolean).join(' · ');
+      boxItem(box, p.title, sub, () => { this.close(); plugin.openProject(p.file); });
+    }
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+/** A new project: made at once as a desk, or drafted with Claude first. */
+class NewProjectModal extends Modal {
+  constructor(app, plugin, deskId) { super(app); this.plugin = plugin; this.desk = deskId || ''; this.name = ''; }
+  onOpen() {
+    const plugin = this.plugin, c = this.contentEl;
+    this.titleEl.setText('New project');
+    new Setting(c).setName('Name').setDesc('A short name; it becomes the folder in ' + plugin.settings.projectsFolder + '.')
+      .addText(t => { t.inputEl.addClass('corpus-wide'); t.onChange(v => { this.name = v.trim(); }); setTimeout(() => t.inputEl.focus(), 30); });
+    deskDropdown(plugin, c, this.desk, v => { this.desk = v; });
+    const row = c.createDiv({ cls: 'corpus-btns corpus-project-btns' });
+    row.createEl('button', { cls: 'mod-cta', text: 'Make the project desk now' }).onclick = async () => {
+      if (!this.name) return new Notice('Give the project a name first.');
+      this.close();
+      try { const f = await plugin.createProjectDesk(this.name, this.desk); if (f) plugin.openProject(f); }
+      catch (e) { plugin.log('new project failed: ' + (e && e.stack || e)); new Notice('New project failed: ' + (e && e.message || e), 12000); }
+    };
+    row.createEl('button', { cls: 'corpus-btn', text: 'Draft it with Claude first' }).onclick = () => {
+      if (!this.name) return new Notice('Give the project a name first.');
+      this.close(); plugin.startProject(this.name, this.desk);
+    };
+    row.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Import a folder instead' }).onclick = () => { this.close(); new ImportProjectModal(this.app, plugin, this.desk).open(); };
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: 'Now: an empty desk with Aim, Tasks, Key questions and Key ideas, to fill in yourself. With Claude: a draft note you describe the project in; Claude turns it into dated tasks, and Save makes the desk.' });
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+/** Import a project from a folder that already exists, in the vault or on this device; it is moved or copied into the projects folder. */
+class ImportProjectModal extends Modal {
+  constructor(app, plugin, deskId) { super(app); this.plugin = plugin; this.desk = deskId || ''; this.name = ''; this.src = null; }
+  onOpen() {
+    const plugin = this.plugin, c = this.contentEl;
+    this.titleEl.setText('Import a project folder');
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: `The folder becomes a project with its own desk in ${plugin.settings.projectsFolder}. A vault folder is moved there (links are kept); a folder on this device is copied there. A note in it whose name ends in Desk becomes the desk page; otherwise one is made.` });
+    const pickRow = c.createDiv({ cls: 'corpus-btns corpus-project-btns' });
+    const what = c.createDiv({ cls: 'corpus-sub-h', text: 'No folder chosen yet.' });
+    let nameInput;
+    const chosen = (src, label, name) => { this.src = src; what.setText(label); if (nameInput && !nameInput.getValue()) { nameInput.setValue(name); this.name = name; } };
+    pickRow.createEl('button', { cls: 'corpus-btn', text: 'A folder in the vault' }).onclick = () =>
+      new FolderSuggest(this.app, f => chosen({ kind: 'vault', folder: f }, 'Vault folder: ' + f.path, plainName(f.name)), f => f.path !== normalizePath(plugin.settings.projectsFolder), 'Which folder is the project?').open();
+    const inp = c.createEl('input', { type: 'file' }); inp.multiple = true; inp.style.display = 'none'; inp.webkitdirectory = true; inp.setAttribute('webkitdirectory', '');
+    const inpFiles = c.createEl('input', { type: 'file' }); inpFiles.multiple = true; inpFiles.style.display = 'none';
+    const fromDevice = i => () => {
+      const fs = [...(i.files || [])].filter(f => !(f.webkitRelativePath || f.name).split('/').some(p => p.startsWith('.'))); i.value = '';
+      if (!fs.length) return;
+      const top = (fs[0].webkitRelativePath || '').split('/')[0];
+      chosen({ kind: 'device', files: fs }, `${fs.length} file${fs.length === 1 ? '' : 's'} from this device${top ? ' (' + top + ')' : ''}`, top || '');
+    };
+    inp.onchange = fromDevice(inp); inpFiles.onchange = fromDevice(inpFiles);
+    pickRow.createEl('button', { cls: 'corpus-btn', text: 'A folder on this device' }).onclick = () => inp.click();
+    pickRow.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Files on this device' }).onclick = () => inpFiles.click();
+    new Setting(c).setName('Project name').addText(t => { nameInput = t; t.inputEl.addClass('corpus-wide'); t.onChange(v => { this.name = v.trim(); }); });
+    deskDropdown(plugin, c, this.desk, v => { this.desk = v; });
+    const go = c.createEl('button', { cls: 'mod-cta', text: 'Import' });
+    go.onclick = async () => {
+      if (!this.src) return new Notice('Choose a folder first.');
+      if (!this.name) return new Notice('Give the project a name.');
+      go.disabled = true; go.setText('Importing…');
+      try { const f = await plugin.importProject(this.src, this.name, this.desk); this.close(); if (f) plugin.openProject(f); }
+      catch (e) { plugin.log('import project failed: ' + (e && e.stack || e)); new Notice('Import failed: ' + (e && e.message || e), 12000); go.disabled = false; go.setText('Import'); }
+    };
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+/** The fields of a source note, filled from a guess; edits go back into g. */
+function sourcePropsForm(el, g) {
+  const f = (label, key, hint) => new Setting(el).setName(label).setDesc(hint || '').addText(t => { t.setValue(g[key] || ''); t.inputEl.addClass('corpus-wide'); t.onChange(v => { g[key] = v; }); });
+  f('Title', 'title'); f('Author(s)', 'author', 'Surname, First; separate several with ;'); f('Year', 'year');
+  new Setting(el).setName('Type').addDropdown(d => { for (const t of ['Paper', 'Book', 'Chapter', 'Report', 'Other']) d.addOption(t, t); d.setValue(g.type || 'Paper'); d.onChange(v => { g.type = v; }); });
+  f('Journal or publisher', 'venue'); f('Identifier', 'identifier', 'DOI, ISBN or URL');
+}
+
+/** Make a source note for a PDF already in the vault: properties, then the note beside it, opened to read and annotate. */
+class SourceNoteModal extends Modal {
+  constructor(app, plugin, pdf, g) { super(app); this.plugin = plugin; this.pdf = pdf; this.g = g; }
+  onOpen() {
+    this.titleEl.setText('Source note with properties');
+    this.contentEl.createDiv({ cls: 'corpus-dim corpus-small', text: `${this.pdf.path} · guessed from the PDF, check it. The PDF moves to ${this.plugin.settings.textFolder} under the note's name; the note goes to ${this.plugin.settings.sourceTray} and opens beside it.` });
+    sourcePropsForm(this.contentEl, this.g);
+    new Setting(this.contentEl).addButton(b => b.setButtonText('Make the source note').setCta().onClick(async () => {
+      b.setDisabled(true);
+      try { const n = await this.plugin.sourceNoteForPdf(this.pdf, this.g); this.close(); if (n) this.plugin.annotate(n); }
+      catch (e) { this.plugin.log('source note failed: ' + (e && e.stack || e)); new Notice('Could not make the source note: ' + (e && e.message || e), 12000); b.setDisabled(false); }
+    }));
+  }
+  onClose() { this.contentEl.empty(); }
 }
 
 /** A cadre entry that leads nowhere yet: link it to a file, or place it on a desk. */
@@ -1102,7 +1226,7 @@ class DeskView extends ItemView {
     const key = t => t.text.toLowerCase();
     const rows = tasks.filter(t => t.cadre && !t.done).map((t, i) => ({ t, i, at: (ml[key(t)] && ml[key(t)].t) || 0, how: ml[key(t)] && ml[key(t)].how }));
     rows.sort((a, b) => b.at - a.at || a.i - b.i);
-    if (!plugin.massline.file()) left.createDiv({ cls: 'corpus-note', text: `Massline file not found: ${plugin.settings.masslineFile}` });
+    if (!plugin.massline.file()) { const n = left.createDiv({ cls: 'corpus-note', text: `Massline file not found: ${plugin.settings.masslineFile} · ` }); n.createEl('a', { text: 'locate it' }).onclick = ev => { ev.stopPropagation(); plugin.locateMassline('md'); }; }
     else if (!rows.length) left.createDiv({ cls: 'corpus-note', text: 'The cadre is empty.' });
     const apps = plugin.applications();
     for (const r of rows) {
@@ -1123,7 +1247,7 @@ class DeskView extends ItemView {
     if (seq !== this.renderSeq) return;
     // ---- right: the yellow links, the write arrow, then the calendar (the desks are in the left sidebar panel)
     const right = createDiv();
-    const yl = yellowLinks(right, [['new piece', () => plugin.newPiece()], ...(DESKTOP ? [['review', () => plugin.runScriptNamed('review')], ['new sources', () => plugin.runScriptNamed('source')], ['backup', () => plugin.backup()]] : [['ingest', () => plugin.ingestFolder()]])]);
+    const yl = yellowLinks(right, [['projects', () => new ProjectsModal(this.app, plugin).open()], ['new piece', () => plugin.newPiece()], ...(DESKTOP ? [['review', () => plugin.runScriptNamed('review')], ['new sources', () => plugin.runScriptNamed('source')], ['backup', () => plugin.backup()]] : [['ingest', () => plugin.ingestFolder()]])]);
     if (DESKTOP) yl.lastElementChild.title = plugin.settings.lastBackup ? 'Last backup ' + bkWhen(plugin.settings.lastBackup) : 'Not backed up yet';
     right.createDiv({ cls: 'corpus-rule' });
     const play = right.createDiv({ cls: 'corpus-play' });
@@ -1232,6 +1356,10 @@ class AreaDeskView extends ItemView {
       const rb = right.createDiv({ cls: 'corpus-btns' });
       if (DESKTOP) { const go = rb.createEl('button', { cls: 'corpus-btn', text: 'New sources' }); go.onclick = () => plugin.runScriptNamed('source'); }
       const ing = rb.createEl('button', { cls: 'corpus-btn', text: 'Ingest a folder' }); ing.onclick = () => plugin.ingestFolder();
+      const sn = rb.createEl('button', { cls: 'corpus-btn', text: 'Source note for a PDF' }); sn.title = 'Give a PDF already in the vault its properties and a source note, opened beside it'; sn.onclick = () => plugin.sourceNoteFor();
+      const rl = right.createDiv({ cls: 'corpus-box' });
+      for (const f of fixes.raw.slice(0, 12)) boxItem(rl, f.basename, 'give it properties and a source note', async () => new SourceNoteModal(this.app, plugin, f, await plugin.guessSource(f)).open());
+      if (fixes.raw.length > 12) rl.createDiv({ cls: 'corpus-box-item corpus-box-sub', text: `and ${fixes.raw.length - 12} more` });
       right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
       this.folderButtons(right, S.sourcesFolder);
     } else if (kind === 'research' && !arg) {
@@ -1336,7 +1464,10 @@ function projectsSection(view, el, deskId) {
   const h = el.createDiv({ cls: 'corpus-col-h corpus-projects-h' });
   h.createSpan({ text: 'Projects' });
   const add = h.createEl('a', { cls: 'corpus-grey-link', text: '+ new project' });
-  add.onclick = ev => { ev.stopPropagation(); new AskModal(view.app, 'New project', 'What is the project? (a short name)', '', v => v && plugin.startProject(v, deskId)).open(); };
+  add.onclick = ev => { ev.stopPropagation(); new NewProjectModal(view.app, plugin, deskId).open(); };
+  h.appendText(' ');
+  const imp = h.createEl('a', { cls: 'corpus-grey-link', text: '+ import folder' });
+  imp.onclick = ev => { ev.stopPropagation(); new ImportProjectModal(view.app, plugin, deskId).open(); };
   if (!list.length) el.createDiv({ cls: 'corpus-note', text: 'No projects on this desk.' });
   for (const p of list.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'))) projectEntry(view, el, p);
 }
@@ -1624,10 +1755,10 @@ class NavView extends ItemView {
     for (const n of P.all()) item(c, plainName(n), () => plugin.openSubdesk(n), 'corpus-nav-sub' + (P.meta(n).status === 'dormant' ? ' corpus-dim' : ''));
     item(c, 'Applications', () => plugin.openAreaDesk('applications'), 'corpus-nav-main');
     const ps = plugin.projects().filter(p => p.status !== 'done');
-    if (ps.length) {
-      c.createDiv({ cls: 'corpus-nav-h', text: 'Projects' });
-      for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-sub');
-    }
+    c.createDiv({ cls: 'corpus-nav-h', text: 'Projects' });
+    for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-sub');
+    item(c, '+ new project', () => new NewProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
+    item(c, '+ import a folder', () => new ImportProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
   }
 }
 
@@ -2091,12 +2222,28 @@ class TomorrowView extends ItemView {
 }
 
 // ================================================================ the Massline tab: massline.html itself
+/** What to do when the Massline file or its page is missing: find it, or start one. */
+function masslineMissing(plugin, host, which, path) {
+  const box = host.createDiv({ cls: 'corpus-page corpus-ml-missing' });
+  box.createDiv({ cls: 'corpus-note', text: which === 'md' ? `The Massline file was not found at ${path}.` : `The Massline page (massline.html) was not found at ${path}.` });
+  box.createDiv({ cls: 'corpus-dim corpus-small', text: which === 'md' ? 'Point corpus.o at your Massline note (the list it keeps the cadre and the Massline in), or start an empty one there.' : 'The Massline tab shows massline.html, which by default sits beside the Massline note. Point corpus.o at it wherever it is.' });
+  const row = box.createDiv({ cls: 'corpus-btns corpus-project-btns' });
+  const guess = plugin.findMassline(which);
+  if (guess) row.createEl('button', { cls: 'mod-cta', text: 'Use ' + guess.path }).onclick = () => plugin.setMassline(which, guess);
+  row.createEl('button', { cls: guess ? 'corpus-btn' : 'mod-cta', text: which === 'md' ? 'Locate the Massline file' : 'Locate massline.html' }).onclick = () => plugin.locateMassline(which);
+  if (which === 'md') row.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Start an empty one at ' + path }).onclick = async () => {
+    await plugin.pieces.ensureFolder(path.split('/').slice(0, -1).join('/'));
+    if (!plugin.app.vault.getAbstractFileByPath(path)) await plugin.app.vault.create(path, masslineMarkdown([]));
+    plugin.reloadMassline(); plugin.refresh();
+  };
+  else if (plugin.massline.file()) row.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Open the Massline note as text' }).onclick = () => plugin.openFile(plugin.massline.file(), null, 'tab');
+}
 async function mountMassline(plugin, host, autosize) {
   host.empty();
   const file = plugin.massline.file();
-  if (!file) { host.createDiv({ cls: 'corpus-note', text: `Massline file not found: ${plugin.settings.masslineFile}` }); return null; }
-  const htmlPath = normalizePath(file.parent.path + '/massline.html');
-  if (!(await plugin.app.vault.adapter.exists(htmlPath))) { host.createDiv({ cls: 'corpus-note', text: `${htmlPath} not found.` }); return null; }
+  if (!file) { masslineMissing(plugin, host, 'md', normalizePath(plugin.settings.masslineFile)); return null; }
+  const htmlPath = plugin.masslineHtmlPath();
+  if (!(await plugin.app.vault.adapter.exists(htmlPath))) { masslineMissing(plugin, host, 'html', htmlPath); return null; }
   const html = await plugin.app.vault.adapter.read(htmlPath);
   const inject = '<script>window.storage={get:function(k){return window.parent.__corpusMassline.get(k);},set:function(k,v){return window.parent.__corpusMassline.set(k,v);}};</script>'
     + '<style>#save-btn,#reset-btn{display:none!important} html,body{margin:0;background:transparent}</style>';
@@ -2117,7 +2264,12 @@ class MasslineView extends ItemView {
   getViewType() { return VIEW_MASSLINE; }
   getDisplayText() { return 'Massline'; }
   getIcon() { return 'list-checks'; }
-  async onOpen() { this.contentEl.addClass('corpus-mlview'); await this.reload(); }
+  async onOpen() {
+    this.contentEl.addClass('corpus-mlview');
+    this.addAction('file-search', 'Locate massline.html', () => this.plugin.locateMassline('html'));
+    this.addAction('search', 'Locate the Massline file', () => this.plugin.locateMassline('md'));
+    await this.reload();
+  }
   async reload() { this.frame = await mountMassline(this.plugin, this.contentEl); }
 }
 
@@ -2333,6 +2485,15 @@ class IngestModal extends Modal {
     this.titleEl.setText('Ingest a folder');
     const c = this.contentEl;
     c.createDiv({ cls: 'corpus-dim corpus-small', text: 'Copies files from this device into the vault. A note that links a PDF is read as a source note and goes in with its PDF. Nothing is copied until you press Ingest.' });
+    const mode = c.createDiv({ cls: 'corpus-ingest-mode' });
+    const choice = (on, title, text) => {
+      const b = mode.createDiv({ cls: 'corpus-ingest-choice corpus-click' + (this.props === on ? ' corpus-on' : '') });
+      b.createDiv({ cls: 'corpus-sub-h', text: title }); b.createDiv({ cls: 'corpus-dim corpus-small', text });
+      b.onclick = () => { this.props = on; mode.querySelectorAll('.corpus-ingest-choice').forEach(x => x.removeClass('corpus-on')); b.addClass('corpus-on'); if (this.files) this.load(this.files); };
+    };
+    this.props = true;
+    choice(true, 'With properties', 'Each PDF on its own asks for title, author, year… and becomes a source note beside its PDF, ready to read and annotate side by side.');
+    choice(false, 'Without properties', `PDFs on their own go to ${this.plugin.settings.rawPdfFolder}${DESKTOP ? ' for New sources' : ', for New sources on the laptop'}.`);
     const btns = c.createDiv({ cls: 'corpus-btns corpus-ingest-pick' });
     const input = (dir) => {
       const i = c.createEl('input', { type: 'file' }); i.multiple = true; i.style.display = 'none';
@@ -2348,14 +2509,15 @@ class IngestModal extends Modal {
   }
   async load(files) {
     this.body.empty(); this.body.createDiv({ cls: 'corpus-dim', text: `Reading ${files.length} files…` });
-    try { const p = await this.plugin.planIngest(files); this.rows = p.rows; this.skipped = p.skipped; }
+    this.files = files;
+    try { const p = await this.plugin.planIngest(files, this.props); this.rows = p.rows; this.skipped = p.skipped; }
     catch (e) { this.plugin.log('ingest plan failed: ' + (e && e.stack || e)); this.body.empty(); this.body.createDiv({ text: 'Could not read the files: ' + (e && e.message || e) }); return; }
     this.draw();
   }
   draw() {
     const el = this.body, rows = this.rows; el.empty();
     const n = k => rows.filter(r => r.kind === k).length;
-    const parts = [[n('pair'), 'source note with its PDF', 'source notes with their PDFs'], [n('source'), 'source note without its PDF', 'source notes without their PDFs'],
+    const parts = [[n('withprops'), 'PDF to give properties', 'PDFs to give properties'], [n('pair'), 'source note with its PDF', 'source notes with their PDFs'], [n('source'), 'source note without its PDF', 'source notes without their PDFs'],
       [n('pdf'), 'PDF on its own', 'PDFs on their own'], [n('note'), 'other note', 'other notes'], [n('other'), 'other source file', 'other source files']]
       .filter(([k]) => k).map(([k, one, many]) => `${k} ${k === 1 ? one : many}`);
     el.createDiv({ cls: 'corpus-sub-h', text: parts.join(' · ') || 'Nothing to take in these files.' });
@@ -2374,13 +2536,15 @@ class IngestModal extends Modal {
       nm.createDiv({ text: r.title });
       nm.createDiv({ cls: 'corpus-dim corpus-small', text: r.desc + (r.why.length ? ' · ' + r.why.join('; ') : '') });
       nm.onclick = () => { cb.checked = r.on = !r.on; row.toggleClass('corpus-off', !r.on); };
+      if (r.kind === 'withprops') sourcePropsForm(row.createDiv({ cls: 'corpus-ingest-props' }), r.g);
     }
     const go = el.createEl('button', { cls: 'mod-cta', text: 'Ingest the ticked files' });
     go.onclick = async () => {
       go.disabled = true; go.setText('Copying…');
       const res = await this.plugin.runIngest(rows.filter(r => r.on));
       this.close();
-      new Notice(res, 12000);
+      new Notice(res.text, 12000);
+      if (res.made.length === 1) setTimeout(() => this.plugin.annotate(res.made[0]), 500);
     };
   }
   onClose() { this.contentEl.empty(); }
@@ -2454,7 +2618,12 @@ class NaSettingTab extends PluginSettingTab {
     field('annotationsFolder', 'Annotations folder', 'Not used since annotations live in the source notes.');
     field('inboxFolder', 'Inbox folder');
     field('poolFolder', 'Pool folder', 'Cut passages and notes open to every piece.');
-    field('masslineFile', 'Massline file');
+    new Setting(el).setName('Massline file').setDesc('The note the cadre and the Massline are kept in.')
+      .addText(t => t.setValue(p.settings.masslineFile).onChange(async v => { p.settings.masslineFile = v.trim() || DEFAULT_SETTINGS.masslineFile; await p.saveSettings(); p.reloadMassline(); p.refresh(); }))
+      .addButton(b => b.setButtonText('Locate').onClick(() => p.locateMassline('md')));
+    new Setting(el).setName('Massline page').setDesc('massline.html, shown in the Massline tab. Empty: the one beside the Massline file.')
+      .addText(t => t.setValue(p.settings.masslineHtml || '').setPlaceholder('beside the Massline file').onChange(async v => { p.settings.masslineHtml = v.trim(); await p.saveSettings(); p.reloadMassline(); }))
+      .addButton(b => b.setButtonText('Locate').onClick(() => p.locateMassline('html')));
     field('pomodoroLog', 'Pomodoro log', 'The log file set in Status Bar Pomodoro Timer.');
     field('fieldMapFile', 'Field map file');
     field('errorListFile', 'Error list file');
@@ -2986,6 +3155,11 @@ module.exports = class Core extends Plugin {
     C('sort-inbox', 'Sort the inbox', () => this.sortInbox());
     C('file-source', 'File this source', () => this.fileSource());
     C('ingest-folder', 'Ingest a folder (source notes with their PDFs)', () => this.ingestFolder());
+    C('source-note-for-pdf', 'Make a source note with properties for a PDF', () => this.sourceNoteFor());
+    C('projects', 'Projects: list, new, import', () => new ProjectsModal(this.app, this).open());
+    C('new-project', 'New project', () => new NewProjectModal(this.app, this, '').open());
+    C('import-project', 'Import a project from a folder', () => new ImportProjectModal(this.app, this, '').open());
+    C('locate-massline', 'Locate the Massline file', () => this.locateMassline('md'));
     C('share-source', 'Share this source with another piece', () => this.shareSource());
     C('snapshot', 'Snapshot the draft', () => this.withDraft(async (n, f) => { const l = await ask(this.app, 'Snapshot', 'Label (optional), Enter to save'); if (l !== null) { const s = await this.snapshot(f, l); new Notice('Snapshot: ' + s.basename); } }));
     C('compare', 'Compare the draft with a snapshot', () => this.withDraft(async (n, f) => {
@@ -3122,6 +3296,29 @@ module.exports = class Core extends Plugin {
     if (!leaf) { leaf = this.app.workspace.getLeaf('tab'); await leaf.setViewState({ type: VIEW_MASSLINE, active: !!focus }); }
     if (focus) this.app.workspace.revealLeaf(leaf);
     return leaf;
+  }
+  /** massline.html: the setting if given, else beside the Massline note. */
+  masslineHtmlPath() {
+    if (this.settings.masslineHtml) return normalizePath(this.settings.masslineHtml);
+    const f = this.massline.file();
+    return normalizePath((f ? f.parent.path : normalizePath(this.settings.masslineFile).split('/').slice(0, -1).join('/')) + '/massline.html');
+  }
+  /** A likely Massline file or page elsewhere in the vault, if exactly one stands out. */
+  findMassline(which) {
+    const fs = this.app.vault.getFiles().filter(f => (which === 'md' ? f.extension === 'md' : /^html?$/.test(f.extension)) && /massline/i.test(f.basename) && !f.path.includes('/' + SNAP_DIR + '/') && !f.path.startsWith('_Dome/_del/'));
+    const best = which === 'md' ? fs.filter(f => /^0?_?massline$/i.test(f.basename)) : fs;
+    return best.length === 1 ? best[0] : fs.length === 1 ? fs[0] : null;
+  }
+  async setMassline(which, f) {
+    if (which === 'md') this.settings.masslineFile = f.path;
+    else this.settings.masslineHtml = f.parent && this.massline.file() && f.parent === this.massline.file().parent && f.name === 'massline.html' ? '' : f.path;
+    await this.saveSettings();
+    new Notice(`Massline ${which === 'md' ? 'file' : 'page'}: ${f.path}`);
+    this.reloadMassline(); this.refresh();
+  }
+  locateMassline(which) {
+    const md = which === 'md';
+    new FileSuggest(this.app, f => this.setMassline(which, f), f => md ? f.extension === 'md' : /^html?$/.test(f.extension), md ? 'Which note is the Massline? (type massline)' : 'Which file is massline.html?').open();
   }
   reloadMassline() {
     for (const l of this.app.workspace.getLeavesOfType(VIEW_MASSLINE)) if (l.view instanceof MasslineView) l.view.reload();
@@ -3443,11 +3640,9 @@ module.exports = class Core extends Plugin {
   async makeProjectDeskInner(f) {
     if (!(f instanceof TFile)) { this.log('makeProjectDesk: not a file'); return; }
     if (this.projectFolder(f)) return this.openProject(f);
-    const root = normalizePath(this.settings.projectsFolder);
     const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
     const title = String(fm.title || f.basename);
-    let dir = normalizePath(`${root}/${cleanName(title)}`);
-    for (let i = 2; this.app.vault.getAbstractFileByPath(dir); i++) dir = normalizePath(`${root}/${cleanName(title)} ${i}`);
+    const dir = this.projectDir(title);
     this.log('makeProjectDesk: folder ' + dir);
     await this.pieces.ensureFolder(dir);
     await this.app.vault.process(f, t => {
@@ -3461,6 +3656,79 @@ module.exports = class Core extends Plugin {
     this.refresh();
     new Notice(`Project desk made: ${dir}`);
     return this.openProject(f);
+  }
+  /** The text of a new project desk page. */
+  projectDeskText(title, deskId, aim) {
+    return ['---', 'type: project', `title: ${JSON.stringify(title)}`, `desk: ${JSON.stringify(deskId || '')}`, 'status: active', 'deadline:', `created: ${day()}`, '---', '',
+      `# ${title}`, '', '## Aim', '', aim || '', '', '## Tasks', '', '## Key questions', '', '## Key ideas', '', '## Working files', '', '## Notes', '', ''].join('\n');
+  }
+  /** A free folder for a project in the projects folder. */
+  projectDir(title) {
+    const root = normalizePath(this.settings.projectsFolder);
+    let dir = normalizePath(`${root}/${cleanName(title)}`);
+    for (let i = 2; this.app.vault.getAbstractFileByPath(dir); i++) dir = normalizePath(`${root}/${cleanName(title)} ${i}`);
+    return dir;
+  }
+  /** A new project made at once: its own folder in the projects folder, with an empty desk page. */
+  async createProjectDesk(title, deskId) {
+    const dir = this.projectDir(title);
+    await this.pieces.ensureFolder(dir);
+    const f = await this.app.vault.create(normalizePath(`${dir}/${projectDeskFileName(title)}`), this.projectDeskText(title, deskId));
+    await new Promise(r => setTimeout(r, 300));
+    await this.loadProjects(); this.refresh();
+    new Notice('Project made: ' + dir);
+    return f;
+  }
+  /**
+   * Import a project from a folder: a vault folder is moved into the projects folder, files from the device are copied there.
+   * A note at its top whose name ends in Desk (or that has type: project) becomes the desk page; else one is made.
+   */
+  async importProject(src, title, deskId) {
+    const v = this.app.vault, root = normalizePath(this.settings.projectsFolder);
+    await this.pieces.ensureFolder(root);
+    let folder;
+    if (src.kind === 'vault') {
+      folder = src.folder;
+      if (!(folder.path + '/').startsWith(root + '/') || folder.parent.path !== root) {
+        if ((root + '/').startsWith(folder.path + '/')) throw new Error('that folder holds the projects folder itself');
+        const dest = this.projectDir(title);
+        await this.app.fileManager.renameFile(folder, dest);
+        folder = v.getAbstractFileByPath(dest);
+      }
+    } else {
+      const dir = this.projectDir(title);
+      await this.pieces.ensureFolder(dir);
+      let n = 0;
+      for (const file of src.files) {
+        const parts = (file.webkitRelativePath || file.name).split('/');
+        if (parts.length > 1) parts.shift();   // the picked folder's own name; the project folder stands in for it
+        let p = normalizePath(`${dir}/${parts.map(x => cleanName(x) || x).join('/')}`);
+        if (v.getAbstractFileByPath(p)) continue;
+        await this.pieces.ensureFolder(p.split('/').slice(0, -1).join('/'));
+        if (extOf(file.name) === 'md') await v.create(p, await file.text()); else await v.createBinary(p, await file.arrayBuffer());
+        n++;
+      }
+      this.log(`importProject: copied ${n} files into ${dir}`);
+      folder = v.getAbstractFileByPath(dir);
+    }
+    if (!(folder instanceof obsidian.TFolder)) throw new Error('the project folder could not be found after the move');
+    await new Promise(r => setTimeout(r, 400));
+    const mc = this.app.metadataCache;
+    const tops = folder.children.filter(x => x instanceof TFile && x.extension === 'md');
+    const typeOf = x => String(((mc.getFileCache(x) || {}).frontmatter || {}).type || '');
+    let desk = tops.find(x => typeOf(x) === 'project') || tops.find(x => isDeskName(x.name) && !typeOf(x));
+    if (desk) {
+      await this.app.fileManager.processFrontMatter(desk, fm => { fm.type = 'project'; if (!fm.title) fm.title = title; if (fm.desk == null || fm.desk === '') fm.desk = deskId || ''; if (!fm.status) fm.status = 'active'; if (!fm.created) fm.created = day(); });
+      await v.process(desk, t => { t = t.replace(/\r\n/g, '\n'); for (const n of ['Tasks', 'Key questions', 'Key ideas', 'Working files']) if (!mdSection(t.split('\n'), n)) t = mdSetSection(t, n, '', 'Notes'); return t; });
+    } else {
+      let p = normalizePath(`${folder.path}/${projectDeskFileName(title)}`);
+      for (let i = 2; v.getAbstractFileByPath(p); i++) p = normalizePath(`${folder.path}/${projectDeskFileName(title).replace(/\.md$/, '')} ${i}.md`);
+      desk = await v.create(p, this.projectDeskText(title, deskId));
+    }
+    await new Promise(r => setTimeout(r, 300));
+    await this.loadProjects(); this.refresh();
+    new Notice(`Imported as a project: ${folder.path}`);
+    return desk;
   }
   /** A source note beside every PDF in a project's folder that has none (file: points to the PDF, so it opens side by side). */
   async addProjectSources(deskFile) {
@@ -3653,7 +3921,8 @@ module.exports = class Core extends Plugin {
   }
   /** Start a project: a draft note in the desk's notes, with the submit and save buttons at the bottom. */
   async startProject(text, deskId) {
-    const dir = await this.deskNotesFolder(deskId);
+    const dir = normalizePath(`${this.settings.projectsFolder}/_Drafts`);
+    await this.pieces.ensureFolder(dir);
     let path = normalizePath(`${dir}/Project draft - ${cleanName(unlink(text)).slice(0, 80)}.md`);
     for (let i = 2; this.app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${dir}/Project draft - ${cleanName(unlink(text)).slice(0, 80)} ${i}.md`);
     const body = ['---', 'type: project-draft', `desk: ${JSON.stringify(deskId)}`, `massline: ${JSON.stringify(text)}`, `created: ${day()}`, '---', '',
@@ -3750,10 +4019,8 @@ module.exports = class Core extends Plugin {
     const entry = ((/^massline:\s*"?(.*?)"?\s*$/m.exec(fmText) || [])[1] || '').trim();
     if (entry) await this.setEntryLink(entry, { type: 'project', path });
     if (draft) await this.app.fileManager.processFrontMatter(draft, fm => { fm.project = `[[${f.basename}]]`; fm.status = 'saved'; });
-    await this.loadProjects();
-    this.refresh();
-    await this.openFile(f, null, 'tab');
-    new Notice('Project saved: ' + f.basename);
+    await new Promise(r => setTimeout(r, 300));   // let the metadata cache read the new file's properties
+    await this.makeProjectDeskInner(f);
     return f;
   }
   /** The desks panel in the left sidebar, made the visible tab there. */
@@ -4597,11 +4864,15 @@ module.exports = class Core extends Plugin {
   }
   /** Name and properties guessed from the PDF's metadata and first page: for confirming, not trusting. */
   async guessSource(f) {
-    const g = { name: f.basename, venue: '', volume: '', issue: '', identifier: '' };
-    if (f.extension.toLowerCase() !== 'pdf') return g;
+    if (f.extension.toLowerCase() !== 'pdf') return { name: f.basename, title: f.basename, author: '', year: '', type: 'Paper', venue: '', volume: '', issue: '', identifier: '' };
+    return this.guessSourceBytes(await this.app.vault.readBinary(f), f.basename);
+  }
+  /** The same guess from a PDF's bytes (a file picked on the device, before it is in the vault). */
+  async guessSourceBytes(buf, basename) {
+    const g = { name: basename, title: basename, author: '', year: '', type: 'Paper', venue: '', volume: '', issue: '', identifier: '' };
     try {
       const pdfjs = await obsidian.loadPdfJs();
-      const doc = await pdfjs.getDocument({ data: new Uint8Array(await this.app.vault.readBinary(f)) }).promise;
+      const doc = await pdfjs.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
       const meta = await doc.getMetadata().catch(() => ({}));
       const info = meta.info || {};
       const tc = await (await doc.getPage(1)).getTextContent();
@@ -4622,11 +4893,56 @@ module.exports = class Core extends Plugin {
         author = first.includes(',') ? first : w.length > 1 ? `${w[w.length - 1]}, ${w.slice(0, -1).join(' ')}` : first;
       }
       const title = (info.Title && info.Title.trim().length > 3 && !/\.(docx?|pdf|indd|qxd)$/i.test(info.Title)) ? info.Title.trim() : '';
-      if (author || title) g.name = cleanName(`${author ? rstripChars(author, '.') + '. ' : ''}${year ? year + ' ' : ''}${title || f.basename}`);
+      if (author || title) g.name = cleanName(`${author ? rstripChars(author, '.') + '. ' : ''}${year ? year + ' ' : ''}${title || basename}`);
+      if (title) g.title = title;
+      g.author = author ? rstripChars(author, '.') : ''; g.year = year;
+      if (doc.numPages > 60) g.type = 'Book';
       const venue = /(?:Journal|Review|Annals|Bulletin)\s+of\s+(?:the\s+)?[A-Z][\w&-]*(?:\s+(?:and\s+|&\s+)?[A-Z][\w&-]*)*|(?:[A-Z][\w&-]+\s){1,5}(?:Journal|Review|Quarterly|Studies)\b/.exec(text.slice(0, 1500));
       if (venue) g.venue = venue[0].trim();
     } catch (e) { console.warn('corpus.o: could not read PDF metadata', e); }
     return g;
+  }
+  /** "Surname. Title (Year)", the name a source note and its PDF go by. */
+  sourceStem(g) {
+    const first = String(g.author || '').split(';')[0].trim();
+    const sur = first.includes(',') ? first.split(',')[0].trim() : first.split(/\s+/).pop() || '';
+    return cleanName(`${sur ? sur + '. ' : ''}${String(g.title || g.name || 'Untitled').trim()}${g.year ? ` (${String(g.year).trim()})` : ''}`).slice(0, 180);
+  }
+  /** A source note's text: properties, then the PDF embedded (hidden while annotating side by side). */
+  sourceNoteText(g, link) {
+    const authors = String(g.author || '').split(';').map(x => x.trim()).filter(Boolean);
+    return ['---', `title: ${JSON.stringify(String(g.title || '').trim())}`, 'author:', ...authors.map(a => `  - ${JSON.stringify(a)}`), `year: ${String(g.year || '').trim()}`,
+      `type: ${g.type || 'Paper'}`, `venue: ${JSON.stringify(String(g.venue || '').trim())}`, `identifier: ${JSON.stringify(String(g.identifier || '').trim())}`,
+      `file: ${JSON.stringify('[[' + link + ']]')}`, 'Topics:', 'tags:', `created: ${day()}`, '---', '', `![[${link}]]`, '', ''].join('\n');
+  }
+  /** Give a PDF already in the vault its source note: the PDF is named and moved to the named-PDF folder, the note goes to the tray. */
+  async sourceNoteForPdf(pdf, g) {
+    const v = this.app.vault, S = this.settings, stem = this.sourceStem(g);
+    const textDir = normalizePath(S.textFolder || DEFAULT_SETTINGS.textFolder), tray = normalizePath(S.sourceTray);
+    await this.pieces.ensureFolder(textDir); await this.pieces.ensureFolder(tray);
+    const free = (dir, ext, self) => { let p = normalizePath(`${dir}/${stem}.${ext}`); for (let i = 2; v.getAbstractFileByPath(p) && v.getAbstractFileByPath(p) !== self; i++) p = normalizePath(`${dir}/${stem} ${i}.${ext}`); return p; };
+    const pdfPath = free(textDir, 'pdf', pdf);
+    if (pdf.path !== pdfPath) await this.app.fileManager.renameFile(pdf, pdfPath);
+    const notePath = free(tray, 'md');
+    const note = await v.create(notePath, this.sourceNoteText(g, this.app.metadataCache.fileToLinktext(pdf, notePath, false)));
+    await new Promise(r => setTimeout(r, 400));
+    this.refresh();
+    new Notice('Source note made: ' + note.basename);
+    return note;
+  }
+  /** The command: the open PDF, or one picked (RAWPDF first), gets a source note with properties. */
+  async sourceNoteFor() {
+    let f = this.app.workspace.getActiveFile();
+    if (!f || f.extension.toLowerCase() !== 'pdf') {
+      const linked = new Set();
+      for (const m of this.app.vault.getMarkdownFiles()) { const p = this.pdfOf(m); if (p) linked.add(p.path); }
+      const raw = normalizePath(this.settings.rawPdfFolder) + '/';
+      const cands = this.app.vault.getFiles().filter(x => x.extension.toLowerCase() === 'pdf' && !linked.has(x.path)).sort((a, b) => (b.path.startsWith(raw) - a.path.startsWith(raw)) || b.stat.mtime - a.stat.mtime);
+      if (!cands.length) return new Notice('Every PDF in the vault already has a source note.');
+      const c = await pick(this.app, cands.map(x => ({ label: x.path, x })), 'Which PDF? (those without a source note, RAWPDF first)');
+      if (!c) return; f = c.x;
+    }
+    new SourceNoteModal(this.app, this, f, await this.guessSource(f)).open();
   }
   async shareSource() {
     const f = this.app.workspace.getActiveFile();
@@ -4668,7 +4984,7 @@ module.exports = class Core extends Plugin {
    * if the PDF had to take another name. A PDF picked on its own goes to RAWPDF, unless a note in the vault already links to
    * it, when it goes beside the named PDFs so that link works. Other notes go to the inbox.
    */
-  async planIngest(list) {
+  async planIngest(list, props) {
     const S = this.settings, v = this.app.vault, mc = this.app.metadataCache;
     const tray = normalizePath(S.sourceTray), text = normalizePath(S.textFolder || DEFAULT_SETTINGS.textFolder), raw = normalizePath(S.rawPdfFolder), inbox = normalizePath(S.inboxFolder);
     const rel = f => f.webkitRelativePath || f.name, stemOf = n => n.replace(/\.[^.]+$/, '');
@@ -4720,7 +5036,15 @@ module.exports = class Core extends Plugin {
       else rows.push({ kind: e === 'pdf' ? 'pdf' : 'other', pdf: f, pdfPath: free(raw, stemOf(f.name), e), why, on: !why.length, title: f.name,
         desc: `${e.toUpperCase()} · to ${raw}${e === 'pdf' && !DESKTOP ? ', for New sources on the laptop' : ''}` });
     }
-    const order = { pair: 0, source: 1, pdf: 2, note: 3, other: 4 };
+    if (props) for (const r of rows) {
+      if (r.kind !== 'pdf') continue;
+      used.delete(r.pdfPath.toLowerCase());
+      r.g = await this.guessSourceBytes(await r.pdf.arrayBuffer(), stemOf(r.pdf.name));
+      r.kind = 'withprops'; r.pdfPath = null; r.title = r.pdf.name;
+      r.desc = `PDF with a source note · note to ${tray}, PDF to ${text}, under the name you give below`;
+      r.place = { tray, text, free };
+    }
+    const order = { withprops: 0, pair: 1, source: 2, pdf: 3, note: 4, other: 5 };
     rows.sort((a, b) => order[a.kind] - order[b.kind] || a.title.localeCompare(b.title));
     return { rows, skipped };
   }
@@ -4728,9 +5052,16 @@ module.exports = class Core extends Plugin {
   async runIngest(rows) {
     const v = this.app.vault, fail = [];
     let notes = 0, others = 0;
+    const made = [];
     const put = async (path, data, bin) => { await this.pieces.ensureFolder(path.split('/').slice(0, -1).join('/')); return bin ? v.createBinary(path, data) : v.create(path, data); };
     for (const r of rows) {
       try {
+        if (r.kind === 'withprops') {
+          const stem = this.sourceStem(r.g), pdfPath = r.place.free(r.place.text, stem, 'pdf'), notePath = r.place.free(r.place.tray, stem, 'md');
+          const pdf = await put(pdfPath, await r.pdf.arrayBuffer(), true); others++;
+          made.push(await put(notePath, this.sourceNoteText(r.g, this.app.metadataCache.fileToLinktext(pdf, notePath, false)))); notes++;
+          continue;
+        }
         if (r.pdf && r.pdfPath) { await put(r.pdfPath, await r.pdf.arrayBuffer(), true); others++; }
         if (r.notePath) {
           let t = r.text;
@@ -4740,7 +5071,7 @@ module.exports = class Core extends Plugin {
       } catch (e) { fail.push(`${r.title}: ${e && e.message || e}`); this.log('ingest failed: ' + r.title + ': ' + (e && e.stack || e)); }
     }
     this.refresh();
-    return `Ingested ${notes} note${notes === 1 ? '' : 's'} and ${others} file${others === 1 ? '' : 's'}.` + (fail.length ? ` ${fail.length} failed: ${fail.slice(0, 3).join('; ')}` : '');
+    return { made, text: `Ingested ${notes} note${notes === 1 ? '' : 's'} and ${others} file${others === 1 ? '' : 's'}.` + (made.length ? ` ${made.length} source note${made.length === 1 ? '' : 's'} with properties in ${this.settings.sourceTray}${made.length === 1 ? ', opening beside its PDF' : ''}.` : '') + (fail.length ? ` ${fail.length} failed: ${fail.slice(0, 3).join('; ')}` : '') };
   }
 
   // ------------------------------------------------------------ snapshots, compare, change marks
