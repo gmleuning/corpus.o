@@ -12,6 +12,7 @@ Version 0.6.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because
 - **Projects button on the main desk** (`projects` among the yellow links): lists open projects, with New and Import. The phone's way in.
 - **Ingest a folder opens with a choice: With properties / Without properties.** With properties, each PDF on its own gets a form (title, author, year, type, journal, identifier; guessed from the PDF) and goes in as a source note in the Sources tray beside its PDF in the named-PDF folder, both named `Surname. Title (Year)`. A single one opens side by side, ready to annotate. Without properties is the old behaviour (RAWPDF).
 - **Source note for a PDF already in the vault**: command, a button on the Sources desk, or click a PDF in the RAWPDF list there.
+- **Note button in the PDF viewer's header** (pencil, from CORE): *Make note* opens the source-note form for that PDF; once the PDF has a source note it reads *Open note* and opens the two side by side.
 - **Massline locate.** When the Massline note or `massline.html` is missing, the Massline tab offers to use a likely match, locate it, or start an empty one. New setting **Massline page** (empty = beside the Massline file); both settings have a Locate button, and the Massline tab has locate buttons in its header.
 
 ## What changed in 0.5.0
