@@ -3418,6 +3418,31 @@ module.exports = class Core extends Plugin {
     const ed = right.view && right.view.editor;
     if (ed) { const last = ed.lastLine(); ed.setCursor({ line: last, ch: ed.getLine(last).length }); }
   }
+  /** The source note of a PDF: a note whose file: property or embed points at it, the one beside it first. */
+  noteOfPdf(pdf) {
+    let best = null;
+    for (const f of this.app.vault.getMarkdownFiles()) {
+      const t = this.pdfOf(f);
+      if (!t || t.path !== pdf.path) continue;
+      if (f.parent === pdf.parent) return f;
+      if (!best) best = f;
+    }
+    return best;
+  }
+  /** The PDF header's note button: open its source note beside it, or make one with properties. */
+  async makeNote(pdf) {
+    if (!(pdf instanceof TFile) || pdf.extension.toLowerCase() !== 'pdf') return;
+    const f = this.noteOfPdf(pdf);
+    if (f) return this.annotate(f);
+    new SourceNoteModal(this.app, this, pdf, await this.guessSource(pdf)).open();
+  }
+  /** The note button in a PDF's header: "Make note" until the PDF has a source note, then "Open note". */
+  noteButton(v) {
+    const pdf = v.file;
+    if (!(pdf instanceof TFile)) return;
+    if (!v.__corpusNote) v.__corpusNote = v.addAction('pencil', 'Make note', () => this.makeNote(v.file));
+    v.__corpusNote.setAttribute('aria-label', this.noteOfPdf(pdf) ? 'Open note' : 'Make note');
+  }
   /** The page the PDF beside the note is showing. */
   pdfPage() {
     const leaves = [this.annotPair && this.annotPair.pdfLeaf, ...this.app.workspace.getLeavesOfType('pdf')].filter(Boolean);
@@ -3431,6 +3456,7 @@ module.exports = class Core extends Plugin {
   /** Mark side-by-side notes when a note with a PDF is open: a button in its header. */
   annotButton(leaf) {
     const v = leaf && leaf.view;
+    if (v && v.getViewType && v.getViewType() === 'pdf') return this.noteButton(v);
     if (!(v instanceof MarkdownView)) return;
     const has = !!this.pdfOf(v.file);
     if (has && !v.__corpusAnnot) v.__corpusAnnot = v.addAction('columns-2', 'Annotate side by side', () => this.annotate(v.file));
