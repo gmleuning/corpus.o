@@ -2,7 +2,18 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+Version 0.7.1. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+
+## What changed in 0.7.1
+
+- **Works with the Massline plugin.** Nothing changes unless the separate Massline plugin (id `massline`) is installed and enabled: the Cadre stays in its place on the main desk, and the Massline tab, its file and `massline.html` work as before. With the Massline plugin enabled, it takes over the list:
+  - The Massline tab is the plugin's own view. A Massline tab left open from before switches to it.
+  - The cadre on the main desk still goes straight to where an item leads. That is now the first attachment on the item's page, falling back to the old rules (a link in the text, a piece it names, an application) when it has none.
+  - Sub-deadlines on item pages appear on the calendar, the Daydesk and the Tomorrow planner; clicking one opens the item's page.
+  - The "leads nowhere yet" box offers *Open its page*. Linking an item to a file, desk or project puts the link on its page.
+  - Once, on the first start with the plugin enabled, links that corpus.o kept by item text are moved onto the items' pages, so renaming an item no longer loses its link.
+  - The Massline plugin's own *Massline file* setting is the one used.
+- Lines in the Massline file may end in a hidden id (`^m-3f9a`) that ties them to their pages. corpus.o keeps these ids when it writes the file itself, so switching the plugin off loses nothing.
 
 ## What changed in 0.7.0
 
