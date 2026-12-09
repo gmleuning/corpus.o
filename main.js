@@ -43,10 +43,22 @@ const STATE_END = '<!-- /state of the article -->';
 const PIECE_FILE = '_Desk.md';
 /** A piece's desk page: "_Desk.md", "_RealSeaDesk.md", "0_BreakwaterDesk.md" — any note in the piece folder whose name ends in Desk. */
 const isDeskName = n => /desk\.md$/i.test(String(n));
-/** A deadline as stored: "2026-12-04 symposium" (also read: {date, what}). */
-const parseDeadline = d => (d && typeof d === 'object') ? { date: String(d.date || '').slice(0, 10), what: String(d.what || '') }
-  : { date: String(d || '').trim().slice(0, 10), what: String(d || '').trim().slice(10).replace(/^[\s,:–-]+/, '') };
-const deadlineString = d => `${d.date}${d.what ? ' ' + d.what : ''}`;
+/** A deadline as stored: "2026-12-04 symposium", or with a time and timezone: "2026-12-10 17:00 KST submission"
+ *  (also read: {date, time, tz, what}). A timezone is only read after a time, so a "what" never loses its first word. */
+const parseDeadline = d => {
+  if (d && typeof d === 'object') return { date: String(d.date || '').slice(0, 10), time: String(d.time || ''), tz: String(d.tz || ''), what: String(d.what || '') };
+  const s = String(d || '').trim();
+  const m = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}):(\d{2}))?/.exec(s);
+  if (!m) return { date: s.slice(0, 10), time: '', tz: '', what: s.slice(10).replace(/^[\s,:–-]+/, '') };
+  let rest = s.slice(m[0].length), tz = '';
+  const time = m[2] ? `${pad(+m[2])}:${m[3]}` : '';
+  if (time) { const w = /^\s+(\S+)/.exec(rest); const k = w && tzToken(w[1]); if (k) { tz = k; rest = rest.slice(w[0].length); } }
+  return { date: m[1], time, tz, what: rest.replace(/^[\s,:–-]+/, '') };
+};
+/** "2026-12-10", or "2026-12-10 17:00 KST" when the deadline has a time. */
+const whenString = d => d.date ? d.date + (d.time ? ` ${d.time} ${d.tz || DEADLINE_TZ.tok}` : '') : '';
+const deadlineString = d => `${whenString(d)}${d.what ? ' ' + d.what : ''}`;
+const byDeadline = (a, b) => a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99');
 const NOTE_SUFFIX = '.notes.md';
 const SNAP_DIR = '_snapshots';
 const HIGH_COUNT = 10;            // a 'working' term used this often or more is shown as possibly in the argument
@@ -80,6 +92,8 @@ const DEFAULT_SETTINGS = {
   backupTarget: 'I:\\My Drive\\_CORE',
   backupLogFolder: '_Dome/_Backups',
   openDeskOnStart: true,
+  deadlineTimeZone: 'KST',
+  gcalAccount: '',
 };
 /** A piece's working folders are named "<Short> Drafts", "<Short> Notes"…; these are the kinds and the names each kind may go by. */
 const SUBFOLDERS = { Drafts: ['Drafts', 'Chapters'], Notes: ['Notes'], Reviews: ['Reviews'], Bookshelf: ['Bookshelf'], LLM: ['LLM'], Sketches: ['Sketches'], ToDo: ['ToDo'] };
@@ -222,6 +236,12 @@ function parseDue(s) {
   s = (s || '').trim().toLowerCase();
   if (!s) return '';
   const today = todayDate();
+  // "feb 1, 2028", "1st of feb", "fri 2/1", "02 01 2027" -> "feb 1 2028", "1 feb", "2/1", "02.01.2027"
+  s = s.replace(/,/g, ' ').replace(/(\d)(st|nd|rd|th)\b/g, '$1').replace(/\b(of|the)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  let wd = -1;
+  s = s.replace(/^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?(?=\s|$)/, (a, w) => { wd = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w); return ''; }).trim();
+  if (!s) return wd >= 0 ? day(addDays(today, (wd - today.getDay() + 7) % 7)) : null;
+  if (/^\d+( \d+){1,2}$/.test(s)) s = s.replace(/ /g, '.');
   const monthIndex = w => MONTHS.findIndex(m => w.indexOf(m) === 0);
   const exact = (y, m, d) => { const dt = new Date(y, m - 1, d); return dt.getMonth() !== m - 1 || dt.getDate() !== d ? null : day(dt); };
   const roll = (m, d) => {
@@ -236,11 +256,144 @@ function parseDue(s) {
   if ((m = s.match(/^\+(\d{1,3})$/))) return day(addDays(today, +m[1]));
   if ((m = s.match(/^(\d{4})[-./](\d{1,2})[-./](\d{1,2})$/))) return exact(+m[1], +m[2], +m[3]);
   if ((m = s.match(/^(\d{4})(\d{2})(\d{2})$/))) return exact(+m[1], +m[2], +m[3]);
-  if ((m = s.match(/^(\d{1,2})[-./](\d{1,2})$/))) return roll(+m[1], +m[2]);
+  if ((m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{4}|\d{2})$/))) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; return +m[1] > 12 ? exact(y, +m[2], +m[1]) : exact(y, +m[1], +m[2]); }
+  if ((m = s.match(/^(\d{1,2})[-./](\d{1,2})$/))) return +m[1] > 12 ? roll(+m[2], +m[1]) : roll(+m[1], +m[2]);
+  if ((m = s.match(/^([a-z]{3,9})\.?\s*(\d{1,2})\s+(\d{4})$/))) { const i = monthIndex(m[1]); if (i >= 0) return exact(+m[3], i + 1, +m[2]); }
+  if ((m = s.match(/^(\d{1,2})\s*([a-z]{3,9})\.?\s+(\d{4})$/))) { const j = monthIndex(m[2]); if (j >= 0) return exact(+m[3], j + 1, +m[1]); }
+  if ((m = s.match(/^(?:(\d{4})\s*년\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일?$/))) return m[1] ? exact(+m[1], +m[2], +m[3]) : roll(+m[2], +m[3]);
   if ((m = s.match(/^(\d{2})(\d{2})$/))) return roll(+m[1], +m[2]);
   if ((m = s.match(/^([a-z]{3,9})\.?\s*(\d{1,2})$/))) { const i = monthIndex(m[1]); if (i >= 0) return roll(i + 1, +m[2]); }
   if ((m = s.match(/^(\d{1,2})\s*([a-z]{3,9})$/))) { const j = monthIndex(m[2]); if (j >= 0) return roll(j + 1, +m[1]); }
   return null;
+}
+
+// ---------------------------------------------------------------- deadline times and timezones
+/** Timezone words a deadline may carry, and the place each stands for (summer time follows the place, so EST in July is EDT). */
+const TZ_WORDS = { KST: 'Asia/Seoul', JST: 'Asia/Tokyo', HKT: 'Asia/Hong_Kong', SGT: 'Asia/Singapore', IST: 'Asia/Kolkata',
+  UTC: 'UTC', GMT: 'UTC', ET: 'America/New_York', EST: 'America/New_York', EDT: 'America/New_York',
+  CT: 'America/Chicago', CST: 'America/Chicago', CDT: 'America/Chicago', MT: 'America/Denver', MST: 'America/Denver', MDT: 'America/Denver',
+  PT: 'America/Los_Angeles', PST: 'America/Los_Angeles', PDT: 'America/Los_Angeles', BST: 'Europe/London', CET: 'Europe/Berlin', CEST: 'Europe/Berlin',
+  AEST: 'Australia/Sydney', AEDT: 'Australia/Sydney' };
+const TZ_OFFSET = /^(?:UTC|GMT)([+-])(\d{1,2})(?::?(\d{2}))?$/i;
+/** The default for a time typed without a timezone (Settings: Deadline timezone). */
+const DEADLINE_TZ = { tok: 'KST' };
+/** A typed timezone, tidied: "kst" -> "KST", "aoe" -> "AoE", "gmt+9" -> "UTC+9", "asia/seoul" -> "Asia/Seoul"; null if it is not one. */
+function tzToken(s) {
+  s = String(s || '').trim();
+  if (!s) return null;
+  const up = s.toUpperCase();
+  if (up === 'AOE') return 'AoE';
+  if (TZ_WORDS[up]) return up;
+  const m = TZ_OFFSET.exec(s);
+  if (m) { const h = +m[2], mi = +(m[3] || 0); return h > 14 || mi > 59 ? null : `UTC${m[1]}${h}${mi ? ':' + pad(mi) : ''}`; }
+  if (/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)+$/.test(s)) { try { return new Intl.DateTimeFormat('en-US', { timeZone: s }).resolvedOptions().timeZone; } catch (_) { return null; } }
+  return null;
+}
+/** What a timezone token stands for: a place ({zone}) or a fixed offset in minutes east of UTC ({offset}). AoE is UTC-12. */
+function tzZone(tok) {
+  if (!tok) return null;
+  if (tok === 'AoE') return { offset: -720 };
+  if (TZ_WORDS[tok]) return { zone: TZ_WORDS[tok] };
+  const m = TZ_OFFSET.exec(tok);
+  return m ? { offset: (m[1] === '-' ? -1 : 1) * (+m[2] * 60 + +(m[3] || 0)) } : { zone: tok };
+}
+/** A place's offset from UTC, in minutes, at a moment. */
+function zoneOffset(zone, ms) {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms))) p[x.type] = x.value;
+  return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ms) / 60000);
+}
+/** The moment a timed deadline falls (ms); null for a date-only one. */
+function deadlineInstant(d) {
+  if (!d || !d.date || !d.time) return null;
+  const [y, mo, da] = d.date.split('-').map(Number), [h, mi] = d.time.split(':').map(Number);
+  const wall = Date.UTC(y, mo - 1, da, h, mi);
+  const z = tzZone(d.tz || DEADLINE_TZ.tok);
+  if (!z) return null;
+  if (z.zone == null) return wall - z.offset * 60000;
+  try { const t = wall - zoneOffset(z.zone, wall) * 60000; return wall - zoneOffset(z.zone, t) * 60000; } catch (_) { return null; }
+}
+/** "17:00 KST", or '' for a date-only deadline. */
+const dlTime = d => d.time ? `${d.time} ${d.tz || DEADLINE_TZ.tok}` : '';
+/** "Thu 10 Dec 2026, 17:00 KST" */
+function whenLong(d) {
+  const x = isoDate(d.date);
+  if (!x) return '';
+  return x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + (d.time ? ', ' + dlTime(d) : '');
+}
+/** The same moment on this computer's clock, when its timezone differs: "Thu 10 Dec 2026, 02:00 here (America/Chicago)". */
+function localEcho(d) {
+  const t = deadlineInstant(d);
+  if (t == null) return '';
+  const z = tzZone(d.tz || DEADLINE_TZ.tok), mine = -new Date(t).getTimezoneOffset();
+  try { if ((z.zone != null ? zoneOffset(z.zone, t) : z.offset) === mine) return ''; } catch (_) { return ''; }
+  const x = new Date(t);
+  return `${x.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}, ${pad(x.getHours())}:${pad(x.getMinutes())} here (${Intl.DateTimeFormat().resolvedOptions().timeZone})`;
+}
+/** How far off a deadline is: "today", "tomorrow", "in 5 days", "3 days ago"; in hours when a timed one is within a day and a half. */
+function dlRel(d) {
+  const t = deadlineInstant(d);
+  if (t != null) {
+    const h = (t - Date.now()) / 3600000;
+    if (h >= 0 && h < 36) return h < 1 ? `in ${Math.max(1, Math.round(h * 60))} min` : `in ${Math.round(h)} h`;
+    if (h < 0 && h > -36) return h > -1 ? `${Math.max(1, Math.round(-h * 60))} min ago` : `${Math.round(-h)} h ago`;
+  }
+  const n = daysUntil(d.date);
+  return n === 0 ? 'today' : n === 1 ? 'tomorrow' : n > 0 ? `in ${n} days` : n === -1 ? 'yesterday' : `${-n} days ago`;
+}
+/** Still ahead? A timed deadline by its moment, a date-only one by its day. */
+function dlAhead(d) { const t = deadlineInstant(d); return t != null ? t >= Date.now() : daysUntil(d.date) >= 0; }
+
+/** A deadline as typed: a date in any of parseDue's forms (a year may be added), an optional time, an optional timezone.
+ *  "dec 10 2026 5pm", "10 Dec 2026 17:00 KST", "12/10/2026 23:59 AoE", "fri 12/4 noon EST", "2026년 12월 10일 오후 5시", "+3 UTC+9".
+ *  A time without a timezone gets the default; a timezone without a time means the end of that day (23:59).
+ *  Returns {date, time, tz} ({date: ''} for an empty box), or null if it isn't understood. */
+function parseWhen(input) {
+  let s = String(input || '').trim();
+  if (!s) return { date: '', time: '', tz: '' };
+  let wd = -1;
+  s = s.replace(/\(([월화수목금토일])\)|([월화수목금토일])요일/g, (a, b, c) => { wd = '일월화수목금토'.indexOf(b || c); return ' '; });
+  s = ' ' + s.replace(/[(),@]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  // the timezone: the last word that is one
+  let tz = '', time = '';
+  const words = s.trim().split(' ');
+  for (let i = words.length - 1; i >= 0; i--) { const k = tzToken(words[i]); if (k) { tz = k; words.splice(i, 1); break; } }
+  s = ' ' + words.join(' ') + ' ';
+  // the time
+  const setT = (h, mi) => { if (h > 23 || mi > 59) return false; time = `${pad(h)}:${pad(mi)}`; return true; };
+  const ampm = (h, ap) => { ap = String(ap || '').replace(/\./g, '').toLowerCase(); if (ap === 'pm' && h < 12) h += 12; if (ap === 'am' && h === 12) h = 0; return h; };
+  let m;
+  if ((m = /\s(오전|오후)?\s*(\d{1,2})시(?:\s*(\d{1,2})분)?(?=\s)/.exec(s))) { let h = +m[2]; if (m[1] === '오후' && h < 12) h += 12; if (m[1] === '오전' && h === 12) h = 0; if (!setT(h, +(m[3] || 0))) return null; s = s.replace(m[0], ' '); }
+  else if ((m = /\s(\d{1,2}):(\d{2})\s*(am|pm|a\.m\.|p\.m\.)?(?=\s)/i.exec(s))) { if (!setT(ampm(+m[1], m[3]), +m[2])) return null; s = s.replace(m[0], ' '); }
+  else if ((m = /\s(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)(?=\s)/i.exec(s))) { if (+m[1] > 12 || !setT(ampm(+m[1], m[2]), 0)) return null; s = s.replace(m[0], ' '); }
+  else if ((m = /\s(\d{1,2})h(\d{2})?(?=\s)/i.exec(s))) { if (!setT(+m[1], +(m[2] || 0))) return null; s = s.replace(m[0], ' '); }
+  else if ((m = /\s(noon|midday|midnight|eod|end of day)(?=\s)/i.exec(s))) { const noon = /noon|midday/i.test(m[1]); setT(noon ? 12 : 23, noon ? 0 : 59); s = s.replace(m[0], ' '); }
+  // the date: drop the small words, ordinals and a weekday name, then read what is left as parseDue does
+  let rest = s.replace(/\b(at|by|on|the|of|due)\b/gi, ' ').replace(/(\d)(st|nd|rd|th)\b/gi, '$1')
+    .replace(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?(?=\s|$)/i, (a, w) => { wd = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(w.toLowerCase()); return ' '; })
+    .replace(/\s+/g, ' ').trim();
+  let date;
+  if (rest) { date = parseDue(rest); if (!date) return null; }
+  else if (wd >= 0) { const t0 = todayDate(); date = day(addDays(t0, (wd - t0.getDay() + 7) % 7)); }
+  else return null;
+  if (tz && !time) time = '23:59';
+  if (time && !tz) tz = DEADLINE_TZ.tok;
+  return { date, time, tz };
+}
+/** A link that opens Google Calendar with this deadline filled in (saved only when you press Save there).
+ *  A timed deadline becomes a 30-minute event starting at the deadline, shown in its own timezone; a date-only one, an all-day event. */
+function gcalUrl(d, title, details, account) {
+  const stampZ = ms => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const t = deadlineInstant(d);
+  const q = { action: 'TEMPLATE', text: title };
+  if (t != null) {
+    q.dates = `${stampZ(t)}/${stampZ(t + 30 * 60000)}`;
+    const z = tzZone(d.tz || DEADLINE_TZ.tok);
+    if (z && z.zone) q.ctz = z.zone;
+  } else q.dates = `${d.date.replace(/-/g, '')}/${day(addDays(isoDate(d.date), 1)).replace(/-/g, '')}`;
+  if (details) q.details = details;
+  if (account) q.authuser = account;
+  return 'https://calendar.google.com/calendar/render?' + new URLSearchParams(q).toString();
 }
 
 /** Lines of a markdown text with frontmatter and HTML comments blanked out, keeping line numbers. */
@@ -535,8 +688,8 @@ class Pieces {
     const raw = Array.isArray(fm.deadlines) ? fm.deadlines : fm.deadlines ? [fm.deadlines] : [];
     const deadlines = raw.map(parseDeadline)
       .filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d.date))
-      .sort((a, b) => a.date.localeCompare(b.date));
-    const next = deadlines.find(d => daysUntil(d.date) >= 0) || null;
+      .sort(byDeadline);
+    const next = deadlines.find(dlAhead) || null;
     const passes = fm.passes && typeof fm.passes === 'object' ? fm.passes : {};
     return { title: fm.title || name, venue: fm.venue || '', status: String(fm.status || 'active'),
       draft: fm.draft ? String(fm.draft) : '', deadlines, next, passes, fm, file: f };
@@ -561,11 +714,11 @@ class Pieces {
     return t;
   }
 
-  /** Replace the piece's deadlines (written as "YYYY-MM-DD what", a plain list Obsidian's Properties can edit). */
+  /** Replace the piece's deadlines (written as "YYYY-MM-DD what" or "YYYY-MM-DD HH:MM TZ what", a plain list Obsidian's Properties can edit). */
   async setDeadlines(name, list) {
     const f = this.deskFile(name);
     if (!f) return;
-    const clean = list.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d.date)).sort((a, b) => a.date.localeCompare(b.date));
+    const clean = list.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d.date)).sort(byDeadline);
     await this.app.fileManager.processFrontMatter(f, fm => { fm.deadlines = clean.map(deadlineString); });
   }
   async setPass(name, kind) {
@@ -580,8 +733,8 @@ class Pieces {
     const f = this.deskFile(name);
     await this.app.fileManager.processFrontMatter(f, fm => {
       const d = (Array.isArray(fm.deadlines) ? fm.deadlines : []).map(parseDeadline);
-      for (const x of list) d.push({ date: x.date, what: x.what });
-      d.sort((a, b) => a.date.localeCompare(b.date));
+      for (const x of list) d.push({ date: x.date, time: x.time || '', tz: x.tz || '', what: x.what });
+      d.sort(byDeadline);
       fm.deadlines = d.map(deadlineString);
     });
   }
@@ -756,10 +909,10 @@ class PiecePanel extends ItemView {
     if (line) head.createDiv({ cls: 'corpus-dim', text: line });
     if (m.next) {
       const n = daysUntil(m.next.date);
-      head.createDiv({ cls: 'corpus-dl' + (n <= 14 ? ' corpus-soon' : ''), text: `${m.next.what || 'deadline'} ${m.next.date} · ${n === 0 ? 'today' : n + ' days'}` });
+      head.createDiv({ cls: 'corpus-dl' + (n <= 14 ? ' corpus-soon' : ''), text: `${m.next.what || 'deadline'} ${m.next.date}${m.next.time ? ' ' + dlTime(m.next) : ''} · ${m.next.time ? dlRel(m.next) : n === 0 ? 'today' : n + ' days'}` });
     } else if (m.deadlines.length) {
       const last = m.deadlines[m.deadlines.length - 1];
-      head.createDiv({ cls: 'corpus-dl corpus-over', text: `${last.what || 'deadline'} ${last.date} · ${-daysUntil(last.date)} days past` });
+      head.createDiv({ cls: 'corpus-dl corpus-over', text: `${last.what || 'deadline'} ${last.date}${last.time ? ' ' + dlTime(last) : ''} · ${last.time ? dlRel(last) : -daysUntil(last.date) + ' days past'}` });
     }
     const draft = P.draftFile(name);
     const dr = head.createDiv({ cls: 'corpus-draft' });
@@ -886,8 +1039,8 @@ function boxItem(box, title, sub, onclick) {
 }
 const unlink = t => String(t).replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (a, b, c) => c || b.split('/').pop());
 const dueText = (m) => {
-  if (m.next) { const n = daysUntil(m.next.date); return { cls: n <= 14 ? 'corpus-soon' : '', text: `${m.next.what || 'deadline'} ${n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`} (${m.next.date.slice(5)})` }; }
-  if (m.deadlines.length) { const l = m.deadlines[m.deadlines.length - 1]; return { cls: 'corpus-over', text: `${l.what || 'deadline'} ${-daysUntil(l.date)} days ago (${l.date.slice(5)})` }; }
+  if (m.next) { const n = daysUntil(m.next.date); return { cls: n <= 14 ? 'corpus-soon' : '', text: `${m.next.what || 'deadline'} ${dlRel(m.next)} (${m.next.date.slice(5)}${m.next.time ? ' ' + dlTime(m.next) : ''})` }; }
+  if (m.deadlines.length) { const l = m.deadlines[m.deadlines.length - 1]; return { cls: 'corpus-over', text: `${l.what || 'deadline'} ${dlRel(l)} (${l.date.slice(5)}${l.time ? ' ' + dlTime(l) : ''})` }; }
   return { cls: '', text: 'no deadline' };
 };
 
@@ -1584,10 +1737,33 @@ class ProjectDeskView extends ItemView {
     const row = el.createDiv({ cls: 'corpus-next-row corpus-task-row' + (t.done ? ' corpus-done' : '') });
     const cb = row.createEl('input', { type: 'checkbox' }); cb.checked = t.done;
     cb.onchange = () => this.atTask(t, l => l.replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]'));
-    const sp = row.createSpan({ cls: 'corpus-task-text' }); this.plugin.linkText(sp, t.text);
+    const sp = row.createSpan({ cls: 'corpus-task-text corpus-click' }); this.plugin.linkText(sp, t.text);
+    sp.title = 'Open this task\'s note';
+    sp.onclick = () => this.openTaskNote(t);
     const di = row.createEl('input', { type: 'date', cls: 'corpus-task-date' }); di.value = t.due || '';
     di.title = 'Change the date';
     di.onchange = () => this.atTask(t, l => taskLineWithDate(l, di.value));
+  }
+  /** A task's own note: made once in the project's Tasks folder, then the task line links to it. */
+  async openTaskNote(t) {
+    const f = this.file(); if (!f) return;
+    const only = /^\[\[([^\]|]+)(?:\|[^\]]+)?\]\]$/.exec(t.text.trim());
+    if (only) { const g = this.app.metadataCache.getFirstLinkpathDest(only[1], f.path); if (g) return this.plugin.openFile(g, null, 'tab'); }
+    const label = t.text.replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2').replace(/\[\[([^\]]+)\]\]/g, (m, a) => a.split('/').pop()).trim();
+    let name = label.replace(/[\\/:*?"<>|#^\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (name.length > 80) name = name.slice(0, 80).replace(/\s+\S*$/, '');
+    name = name.replace(/[. ]+$/, '') || 'Task';
+    const dir = normalizePath((f.parent && f.parent.path !== '/' ? f.parent.path + '/' : '') + 'Tasks');
+    await this.plugin.pieces.ensureFolder(dir);
+    let path = `${dir}/${name}.md`, g = this.app.vault.getAbstractFileByPath(path);
+    if (!g) {
+      const body = ['---', `project: "[[${f.basename}]]"`, `due: ${t.due || ''}`, '---', ''].join('\n');
+      g = await this.app.vault.create(path, body);
+    }
+    if (!(g instanceof TFile)) return;
+    const link = name === label ? `[[${name}]]` : `[[${name}|${label}]]`;
+    if (!t.text.includes(`[[${name}`)) await this.atTask(t, l => l.replace(t.text, link));
+    this.plugin.openFile(g, null, 'tab');
   }
   linkClicks(el, f) {
     el.addEventListener('click', e => { const l = e.target.closest && e.target.closest('a.internal-link'); if (!l) return; e.preventDefault(); this.app.workspace.openLinkText(l.getAttribute('data-href') || l.getAttribute('href'), f.path, 'tab'); });
@@ -1633,17 +1809,18 @@ class ProjectDeskView extends ItemView {
     yellowLinks(main, [['edit page', () => plugin.openFile(f, null, 'tab')], ['folder', () => plugin.reveal(f.parent)],
       [status === 'done' ? 'reopen' : 'mark done', async () => { await this.app.fileManager.processFrontMatter(f, x => { x.status = status === 'done' ? 'active' : 'done'; }); setTimeout(() => plugin.refresh(), 300); }]]);
 
-    // re-pace: a prompt to re-date the open tasks from now; the answer is saved back into Tasks
+    // desk revision: a prompt to revise the project as a whole from now (aim, tasks and their dates, key questions and ideas,
+    // title, deadline, status); the answer is saved back into the page, and the old page goes to the project's _snapshots
     const rp = main.createDiv({ cls: 'corpus-project-btns' });
-    const copy = rp.createEl('button', { cls: 'corpus-btn', text: 'Re-pace in Claude' });
-    const save = rp.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Save the re-paced tasks' });
+    const copy = rp.createEl('button', { cls: 'corpus-btn', text: 'Desk revision' });
+    const save = rp.createEl('button', { cls: 'corpus-btn corpus-btn-quiet', text: 'Save the revision' });
     const msg = main.createDiv({ cls: 'corpus-box-sub' });
     copy.onclick = async () => {
-      try { const pr = await plugin.repacePrompt(f); msg.setText(`${await plugin.toClaude(pr)} Send it, copy Claude's whole answer, then press Save.`); }
+      try { const pr = await plugin.revisionPrompt(f); msg.setText(`${await plugin.toClaude(pr)} Add what prompted the revision at the end if you like, send it, copy Claude's whole answer, then press Save.`); }
       catch (e) { msg.setText('Could not copy the prompt: ' + (e && e.message || e)); }
     };
     save.onclick = async () => {
-      try { const n = await plugin.saveRepace(f, await navigator.clipboard.readText()); new Notice(`Re-paced: ${n} tasks saved; the old list is in ${SNAP_DIR}.`); }
+      try { const done = await plugin.saveRevision(f, await navigator.clipboard.readText()); new Notice(`Desk revision saved (${done.join(', ')}); the old page is in ${SNAP_DIR}.`); }
       catch (e) { msg.setText('Not saved: ' + (e && e.message || e)); }
     };
 
@@ -1819,17 +1996,33 @@ class SubDeskView extends ItemView {
     const dlBox = main.createDiv({ cls: 'corpus-dl-edit' });
     const dls = m.deadlines.map(d => ({ ...d }));
     const save = async () => { await P.setDeadlines(n, dls); setTimeout(() => this.render(), 300); };
+    const vaultLink = m.file ? `obsidian://open?vault=${encodeURIComponent(v.getName())}&file=${encodeURIComponent(m.file.path)}` : '';
     const drawRow = (d, isNew) => {
-      const r = dlBox.createDiv({ cls: 'corpus-dl-row' });
-      const di = r.createEl('input', { type: 'date' }); di.value = d.date || '';
+      const item = dlBox.createDiv({ cls: 'corpus-dl-item' });
+      const r = item.createDiv({ cls: 'corpus-dl-row' });
+      // any date form, a year, a time and a timezone: "dec 10 2026 5pm KST", "12/10 23:59 AoE", "2026년 12월 10일 오후 5시", "+3"
+      const di = r.createEl('input', { type: 'text', cls: 'corpus-dl-when', attr: { placeholder: 'when: dec 10 2026 5pm KST, 12/10 AoE, +3…' } }); di.value = whenString(d);
       const wi = r.createEl('input', { type: 'text', attr: { placeholder: 'what (symposium, submission…)' } }); wi.value = d.what || '';
+      if (!isNew && d.date) {
+        const g = r.createEl('a', { cls: 'corpus-grey-link', text: '+ Google Calendar', href: gcalUrl(d, `${plainName(n)}: ${d.what || 'deadline'}`, `Deadline for ${m.title}${m.venue ? ' (' + m.venue + ')' : ''}.${vaultLink ? '\n' + vaultLink : ''}`, plugin.settings.gcalAccount) });
+        g.setAttr('target', '_blank');
+        g.title = 'Opens Google Calendar with this deadline filled in; press Save there';
+      }
       const x = r.createEl('a', { cls: 'corpus-grey-link', text: isNew ? '' : 'remove' });
+      // what corpus.o understood, and the same moment on this computer's clock when that differs
+      const echo = item.createDiv({ cls: 'corpus-dl-echo' });
+      const showEcho = w => { const here = w && w.date ? localEcho(w) : ''; echo.setText(w && w.date ? whenLong(w) + (here ? '  =  ' + here : '') : ''); };
+      if (!isNew) showEcho(d);
+      di.oninput = () => { const w = parseWhen(di.value); di.toggleClass('corpus-bad', !w); showEcho(w); };
+      di.onkeydown = e => { if (e.key === 'Enter') di.blur(); };
       const commit = () => {
-        d.date = di.value; d.what = wi.value.trim();
+        const w = parseWhen(di.value);
+        if (!w) { new Notice('Date not understood: try "dec 10 2026 5pm", "12/10/2026 17:00 KST", "10 Dec 23:59 AoE"'); return; }
+        Object.assign(d, w); d.what = wi.value.trim();
         if (isNew) { if (!d.date) return; dls.push(d); }
         save();
       };
-      di.onchange = commit; wi.onchange = () => { if (d.date || di.value) commit(); };
+      di.onchange = commit; wi.onchange = () => { const w = parseWhen(di.value); if (d.date || (w && w.date)) commit(); };
       if (!isNew) x.onclick = () => { dls.splice(dls.indexOf(d), 1); save(); };
     };
     for (const d of dls) drawRow(d, false);
@@ -1881,7 +2074,7 @@ class SubDeskView extends ItemView {
     const side = createDiv();
     // the piece's calendar: days it was worked on (red, darker for more files changed) and its own deadlines
     await miniCalendar(this, side, { prefix: P.base(n), empty: 'No upcoming deadlines for this piece.',
-      items: [...m.deadlines.map(d => ({ date: d.date, kind: 'deadline', short: d.what || 'deadline', label: `${plainName(n)}: ${d.what || 'deadline'}` })),
+      items: [...m.deadlines.map(d => ({ date: d.date, kind: 'deadline', short: (d.time ? dlTime(d) + ' ' : '') + (d.what || 'deadline'), label: `${plainName(n)}: ${d.time ? dlTime(d) + ' ' : ''}${d.what || 'deadline'}` })),
         ...plugin.projects().filter(p => p.desk === 'piece:' + n && p.status !== 'done').flatMap(p => [
           ...(p.deadline ? [{ date: p.deadline, kind: 'deadline', short: `${p.title} (project)`, label: `Project: ${p.title}`, open: () => plugin.openProject(p.file) }] : []),
           ...p.tasks.filter(t => t.due && !t.done).map(t => ({ date: t.due, kind: 'task', short: t.text, label: `${p.title}: ${t.text}`, open: () => plugin.openProject(p.file) }))])] });
@@ -2805,6 +2998,10 @@ class NaSettingTab extends PluginSettingTab {
     field('daydeskFolder', 'Daydesk folder', 'Where the Daydesk saves each day\'s plan from Claude, named by its date.');
     field('backupTarget', 'Backup folder', 'The backup button keeps a copy of the whole vault here, carrying renames and moves over as renames and moves.');
     field('backupLogFolder', 'Backup log folder', 'The running log of renames and moves; each backup adds what it did and starts a new log.');
+    new Setting(el).setName('Deadline timezone').setDesc('Given to a deadline time typed without one. KST, AoE, UTC+9, EST, or a place such as Asia/Seoul.')
+      .addText(t => t.setValue(p.settings.deadlineTimeZone).onChange(async v => { const k = tzToken(v); t.inputEl.toggleClass('corpus-bad', !!v.trim() && !k); if (!k) return; p.settings.deadlineTimeZone = k; DEADLINE_TZ.tok = k; await p.saveSettings(); p.refresh(); }));
+    new Setting(el).setName('Google account for calendar links').setDesc('The address whose Google Calendar the "+ Google Calendar" links open. Blank: whichever account the browser opens first.')
+      .addText(t => t.setValue(p.settings.gcalAccount || '').onChange(async v => { p.settings.gcalAccount = v.trim(); await p.saveSettings(); p.refresh(); }));
     new Setting(el).setName('Open the desk on start').addToggle(t => t.setValue(p.settings.openDeskOnStart).onChange(async v => { p.settings.openDeskOnStart = v; await p.saveSettings(); }));
   }
 }
@@ -3076,6 +3273,7 @@ function bkConfirm(app, title, paths) {
 module.exports = class Core extends Plugin {
   async onload() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    DEADLINE_TZ.tok = tzToken(this.settings.deadlineTimeZone) || 'KST';
     if (this.settings.metaDeskFile === '1_Writing/1_Desk/_Desk.md') this.settings.metaDeskFile = DEFAULT_SETTINGS.metaDeskFile;   // moved in the December reorganisation
     this.log(`onload: Obsidian ${obsidian.apiVersion || '?'}, codemirror=${!!cmView}`);
     this.registerDomEvent(window, 'error', e => { const st = String(e.error && e.error.stack || e.message); if (/plugins[\\/]corpus-o[\\/]/.test(st)) this.log('window error: ' + st); });
@@ -4087,8 +4285,8 @@ module.exports = class Core extends Plugin {
     }
     if (changed) this.saveSettings();
   }
-  /** The re-pace prompt: re-date a project's open tasks from now, with the rest of the calendar in view. */
-  async repacePrompt(f) {
+  /** The desk revision prompt: revise a project as a whole from now, with the rest of the calendar in view. */
+  async revisionPrompt(f) {
     const text = (await this.app.vault.read(f)).replace(/\r\n/g, '\n');
     const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
     const now = new Date(), today = day(now), horizon = day(addDays(todayDate(), 21));
@@ -4097,24 +4295,47 @@ module.exports = class Core extends Plugin {
       .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
     const ctx = fm.desk ? await this.deskContext(String(fm.desk)) : [];
     return [
-      `It is now ${wd} ${today}, ${pad(now.getHours())}:${pad(now.getMinutes())}. Re-pace the project below: re-date its remaining tasks so the plan is realistic from now on.`,
+      `It is now ${wd} ${today}, ${pad(now.getHours())}:${pad(now.getMinutes())}. Give the project below a desk revision: look over the whole project as it stands now and revise it so it is accurate and workable from today.`,
+      '',
+      'What to look at:',
+      '- The aim: does it still say what done looks like, given what the done tasks and the notes show has happened?',
+      '- The tasks: re-date the open ones from today, and add, split, merge, reword or drop tasks where the project has moved on. Don\'t pad the list.',
+      '- The title, deadline and status: change them only where the project itself shows they are out of date.',
+      '- Key questions and key ideas: add or sharpen ones that the notes and done tasks bring up. Keep mine unless one is settled or no longer applies.',
+      '- My other dated commitments, listed below.',
       '',
       'Rules:',
-      '- Keep the ticked tasks ([x]) exactly as they are.',
-      '- Re-date the open tasks starting from today. Move, split, merge or drop tasks where the pacing needs it; don\'t pad the list.',
+      '- Keep the ticked tasks ([x]) exactly as they are, with any indented lines under them.',
       '- No open task may stay dated before today: give it a new date or drop it.',
-      '- Respect the project deadline if there is one. If it can\'t be met, put the cut-down version of the plan first and say so in the note.',
-      '- Weigh my other dated commitments, listed below.',
+      '- Respect the deadline. If it can\'t be met, put the cut-down version of the plan first and say so in the revision note.',
+      '- Leave Working files and Notes alone; the revision note is added to Notes for me.',
+      '- Leave out every section you would not change. A Tasks section, if you give one, must be the whole list.',
       '',
-      'Answer with exactly this and nothing else:',
+      'Answer with exactly this and nothing else, leaving out what you don\'t change:',
+      '',
+      '---',
+      'title: "a short name"',
+      'deadline: YYYY-MM-DD',
+      'status: active',
+      '---',
+      '(the block above only if you change one of those three, with only the lines you change)',
+      '',
+      '## Aim',
+      '(one or two sentences: what done looks like)',
       '',
       '## Tasks',
       '- [x] `YYYY-MM-DD` a ticked task, unchanged',
-      '- [ ] `YYYY-MM-DD` an open task',
-      '(one line per task: ticked tasks first as they were, then open tasks in the order to do them)',
+      '- [ ] `YYYY-MM-DD` an open task, starting with a verb',
+      '(ticked tasks first as they were, then open tasks in the order to do them)',
       '',
-      '## Re-pace note',
-      '(one to three sentences on what moved and why; leave the section out if nothing needs saying)',
+      '## Key questions',
+      '- one question per line',
+      '',
+      '## Key ideas',
+      '- one idea per line',
+      '',
+      '## Revision note',
+      '(one to four sentences on what changed and why)',
       '',
       ...(ctx.length ? ['The desk this project sits on:', ...ctx, ''] : []),
       'My other dated commitments over the next three weeks:', ...(items.length ? items.map(x => `- ${x.date}${x.time ? ' ' + x.time : ''} ${x.label}`) : ['- none']),
@@ -4122,30 +4343,60 @@ module.exports = class Core extends Plugin {
       'The project file:',
       '',
       text.trim(),
+      '',
+      'What prompted this revision (anything I write below; weigh it first):',
+      '',
     ].join('\n');
   }
-  /** Save an LLM's re-paced task list into the project's Tasks section; the old list goes to the project's _snapshots. */
-  async saveRepace(f, answer) {
+  /** Save a desk revision into the project page: changed sections and frontmatter fields only; the old page goes to the project's _snapshots. */
+  async saveRevision(f, answer) {
     const t = String(answer || '').replace(/\r\n/g, '\n').trim().replace(/^```[a-z]*\s*\n/i, '').replace(/\n```\s*$/, '').trim();
-    const L = t.split('\n'), ts = mdSection(L, 'Tasks');
-    const lines = (ts ? L.slice(ts.from + 1, ts.to) : L).filter(l => /^\s*[-*]\s+\[( |x|X)\]\s+\S/.test(l));
-    if (!lines.length) throw new Error('the clipboard holds no task lines (- [ ] `date` task). Copy the LLM\'s whole answer and press Save again.');
-    const ns = mdSection(L, 'Re-pace note');
-    const note = ns ? L.slice(ns.from + 1, ns.to).join(' ').replace(/\s+/g, ' ').trim() : '';
+    const fmSet = {};
+    const m = /^---\n([\s\S]*?)\n---\n?/.exec(t);
+    if (m) for (const line of m[1].split('\n')) {
+      const k = /^(title|deadline|status):\s*(.*?)\s*$/.exec(line); if (!k) continue;
+      const val = k[2].replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1').trim();
+      if (!val || /^\(/.test(val) || (k[1] === 'deadline' && !/^\d{4}-\d{2}-\d{2}$/.test(val))) continue;
+      fmSet[k[1]] = val;
+    }
+    const B = (m ? t.slice(m[0].length) : t).split('\n');
+    const sec = name => { const s = mdSection(B, name); if (!s) return null; const body = B.slice(s.from + 1, s.to).filter(l => !/^\(.*\)\s*$/.test(l.trim())).join('\n').trim(); return body || null; };
+    const aim = sec('Aim'), kq = sec('Key questions'), ki = sec('Key ideas'), tasksRaw = sec('Tasks');
+    const note = (sec('Revision note') || '').replace(/\s+/g, ' ').trim();
+    let tasks = null;
+    if (mdSection(B, 'Tasks')) {
+      tasks = String(tasksRaw || '').split('\n').filter(l => /^\s*[-*]\s+\[( |x|X)\]\s+\S/.test(l));
+      if (!tasks.length) throw new Error('the Tasks section in the answer holds no task lines (- [ ] `date` task). Copy Claude\'s whole answer and press Save again.');
+    }
+    const done = [];
+    if (Object.keys(fmSet).length) done.push(...Object.keys(fmSet));
+    if (aim !== null) done.push('aim');
+    if (tasks) done.push(`${tasks.length} tasks`);
+    if (kq !== null) done.push('key questions');
+    if (ki !== null) done.push('key ideas');
+    if (!done.length) throw new Error('the clipboard holds no revision (no frontmatter changes and no Aim, Tasks, Key questions or Key ideas section). Copy Claude\'s whole answer and press Save again.');
     const v = this.app.vault, old = (await v.read(f)).replace(/\r\n/g, '\n');
     const snap = normalizePath(`${f.parent.path}/${SNAP_DIR}`);
     await this.pieces.ensureFolder(snap);
-    let sp = normalizePath(`${snap}/Tasks before re-pace ${day()}.md`);
-    for (let i = 2; v.getAbstractFileByPath(sp); i++) sp = normalizePath(`${snap}/Tasks before re-pace ${day()} ${i}.md`);
-    await v.create(sp, (mdSectionBody(old, 'Tasks') || '(no tasks)') + '\n');
+    let sp = normalizePath(`${snap}/Project before desk revision ${day()}.md`);
+    for (let i = 2; v.getAbstractFileByPath(sp); i++) sp = normalizePath(`${snap}/Project before desk revision ${day()} ${i}.md`);
+    // the old frontmatter goes in as a fenced block, so the snapshot is not read as a second project
+    const om = /^---\n([\s\S]*?)\n---\n?/.exec(old);
+    await v.create(sp, om ? '```yaml\n' + om[1] + '\n```\n\n' + old.slice(om[0].length) : old);
+    const before = (x, names) => names.find(n => mdSection(x.split('\n'), n));
     await v.process(f, x => {
-      x = mdSetSection(x.replace(/\r\n/g, '\n'), 'Tasks', lines.join('\n'), 'Notes');
-      if (note) x = mdAppendLine(x, 'Notes', `- Re-paced ${day()}: ${note}`);
+      x = x.replace(/\r\n/g, '\n');
+      if (aim !== null) x = mdSetSection(x, 'Aim', aim, before(x, ['Tasks', 'Key questions', 'Key ideas', 'Working files', 'Notes']));
+      if (tasks) x = mdSetSection(x, 'Tasks', tasks.join('\n'), before(x, ['Key questions', 'Key ideas', 'Working files', 'Notes']));
+      if (kq !== null) x = mdSetSection(x, 'Key questions', kq, before(x, ['Key ideas', 'Working files', 'Notes']));
+      if (ki !== null) x = mdSetSection(x, 'Key ideas', ki, before(x, ['Working files', 'Notes']));
+      x = mdAppendLine(x, 'Notes', `- Desk revision ${day()}: ${note || 'changed ' + done.join(', ') + '.'}`);
       return x;
     });
+    if (Object.keys(fmSet).length) await this.app.fileManager.processFrontMatter(f, fm => { Object.assign(fm, fmSet); });
     await this.loadProjects();
-    this.refresh();
-    return lines.length;
+    setTimeout(() => this.refresh(), 300);
+    return done;
   }
   projectText(f) { return (this.projectCache && this.projectCache.get(f.path + f.stat.mtime)) || ''; }
   /** Read project files into a small cache (the desks draw synchronously). */
@@ -5107,7 +5358,7 @@ module.exports = class Core extends Plugin {
     for (const n of P.all()) {
       const m = P.meta(n);
       if (m.status === 'dormant') continue;
-      for (const d of m.deadlines) items.push({ date: d.date, kind: 'deadline', piece: n, what: d.what, short: `${plainName(n)}: ${d.what || 'deadline'}`, label: `${m.title}: ${d.what || 'deadline'}`, open: () => this.openSubdesk(n) });
+      for (const d of m.deadlines) { const tt = d.time ? dlTime(d) + ' ' : ''; items.push({ date: d.date, time: d.time || '', kind: 'deadline', piece: n, what: d.what, short: `${tt}${plainName(n)}: ${d.what || 'deadline'}`, label: `${m.title}: ${tt}${d.what || 'deadline'}`, open: () => this.openSubdesk(n) }); }
     }
     const apps = this.applications().filter(a => !a.finished && a.deadline);
     for (const a of apps) items.push({ date: a.deadline, kind: 'application', short: a.institution, label: `${a.institution}: ${a.position || 'application'}`, open: () => this.openFile(a.file, null, 'tab') });

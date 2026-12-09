@@ -426,3 +426,14 @@ body.is-phone .corpus-ingest-props { margin-left: 0; }
 .corpus-dd-alarm .corpus-btn { margin-left: auto; }
 .corpus-dd-block { align-items: baseline; }
 .corpus-dd-block .corpus-yellow-a { margin-left: auto; white-space: nowrap; }
+
+/* deadlines typed as text: any date form, a year, a time and a timezone */
+.corpus-dl-item { margin-bottom: 8px; }
+.corpus-dl-item .corpus-dl-row { margin-bottom: 2px; }
+.corpus-dl-row input.corpus-dl-when { flex: none; width: 17em; }
+.corpus-dl-row input.corpus-bad, .corpus-aaa .corpus-dl-row input.corpus-bad, input.corpus-bad { border-color: #c33 !important; }
+.corpus-dl-echo { font-size: 12px; color: var(--text-muted); margin-left: 2px; min-height: 0; }
+.corpus-aaa .corpus-dl-echo { color: var(--aaa-grey); }
+body.is-phone .corpus-dl-row input.corpus-dl-when { width: 100%; }
+
+.corpus-task-text.corpus-click:hover { text-decoration: underline; }

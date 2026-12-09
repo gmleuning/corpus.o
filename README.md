@@ -2,7 +2,16 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.1. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+Version 0.7.2. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.2
+
+CORE (the home build) and corpus.o are one plugin again: the same code, under two names. `tools/core.py install` puts the CORE build in the home vault; `tools/core.py pull` brings CORE's changes back here with corpus.o's names. From CORE:
+
+- **Deadline times and timezones.** A piece's deadline is typed as text in almost any form: `dec 10 2026 5pm`, `12/10 23:59 AoE`, `fri 12/4 noon EST`, `2026년 12월 10일 오후 5시`, `+3`. A time without a timezone gets the default (Settings: **Deadline timezone**, KST to start); a timezone without a time means 23:59. Under each one, what was understood and, when your computer's clock is elsewhere, the same moment here. Within a day and a half, timed deadlines count down in hours.
+- **+ Google Calendar** beside each deadline opens Google Calendar with it filled in (Settings: **Google account for calendar links**).
+- **Task notes.** Click a project task to open its own note, made once in the project's `Tasks` folder; the task line then links to it.
+- **Desk revision** replaces Re-pace on a project desk: Claude revises the whole project from today (aim, tasks and dates, key questions and ideas, and title, deadline or status where they are out of date). Saving writes only what changed, adds a revision note, and keeps the old page in `_snapshots`.
 
 ## What changed in 0.7.1
 
