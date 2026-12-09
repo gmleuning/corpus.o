@@ -2473,6 +2473,10 @@ class AlarmsModal extends Modal {
   onClose() { this.contentEl.empty(); }
 }
 
+const EASE = ['', 'easy', 'medium', 'hard'];
+/** Pool and today's list order: easy first, unrated with medium, then by date. */
+const byEase = (a, b) => (a.ease || 2) - (b.ease || 2) || (a.due || '9999').localeCompare(b.due || '9999') || (a.order || 0) - (b.order || 0);
+
 class DaydeskView extends ItemView {
   constructor(leaf, plugin) { super(leaf); this.plugin = plugin; }
   getViewType() { return VIEW_DAYDESK; }
@@ -2484,59 +2488,92 @@ class DaydeskView extends ItemView {
     this.page = c.createDiv({ cls: 'corpus-page corpus-tm-page' });
     await this.render();
   }
+  /** A small easy / medium / hard chip; a click moves it on, and the lists re-rank. */
+  easeChip(el, it) {
+    const ch = el.createEl('a', { cls: 'corpus-dd-ease corpus-dd-ease' + (it.ease || 0), text: EASE[it.ease] || 'ease?' });
+    ch.title = 'How easy is this? Click to change. Easy ones are easier to start with; the plan puts hard ones in your best hours.';
+    ch.onclick = async () => { await this.plugin.daydeskSetEase(it.key, ((it.ease || 0) % 3) + 1); this.render(); };
+  }
   async render() {
     const plugin = this.plugin, el = this.page, today = day();
     if (!el) return;
     try {
-      el.empty();
       const st = plugin.daydeskState();
+      const cands = await plugin.daydeskCandidates();
+      el.empty();
       el.createDiv({ cls: 'corpus-col-h', text: 'Daydesk' });
-      el.createDiv({ cls: 'corpus-tm-label', text: longDay(today) });
-
-      // the next few days
-      const ahead = await plugin.daydeskAhead();
-      const q0 = el.createDiv({ cls: 'corpus-tm-load' });
-      q0.createDiv({ cls: 'corpus-tm-label', text: `Coming up: today and the next ${DAYDESK_DAYS - 1} days` });
-      if (!ahead.days.length) q0.createDiv({ cls: 'corpus-note', text: 'Nothing dated in the next few days.' });
-      for (const [d, list] of ahead.days) {
-        const r = q0.createDiv({ cls: 'corpus-tm-day' + (d === today ? ' corpus-tm-on' : '') });
-        r.createSpan({ cls: 'corpus-tm-d', text: d === today ? 'Today' : shortDay(d) });
-        const txt = r.createSpan();
-        list.forEach((x, i) => { if (i) txt.appendText('; '); const s = txt.createSpan({ cls: 'corpus-click' + (x.kind === 'deadline' || x.kind === 'application' ? ' corpus-tm-dl' : ''), text: (x.time ? x.time + ' ' : '') + x.short }); s.title = x.label; s.onclick = () => x.open && x.open(); });
-      }
-      if (ahead.later.length) q0.createDiv({ cls: 'corpus-tm-hint', text: 'Next deadlines after that: ' + ahead.later.map(x => `${x.short} (${shortDay(x.date)}, in ${daysUntil(x.date)} days)`).join('; ') });
-      if (ahead.overdue.length) q0.createDiv({ cls: 'corpus-tm-hint corpus-over', text: 'Overdue: ' + ahead.overdue.map(x => `${x.short} (${x.date.slice(5)})`).join('; ') });
+      const sub = el.createDiv({ cls: 'corpus-tm-label', text: longDay(today) });
       const lastNight = plugin.tomorrowFile(today);
-      if (lastNight) { const a = q0.createEl('a', { cls: 'corpus-yellow-a', text: 'the plan made last night for today' }); a.onclick = () => plugin.openFile(lastNight, null, 'tab'); }
+      if (lastNight) { sub.appendText('  '); sub.createEl('a', { cls: 'corpus-yellow-a corpus-small', text: 'last night\'s plan' }).onclick = () => plugin.openFile(lastNight, null, 'tab'); }
 
-      // the to-do list
+      // ---- today's cadre: the mini Massline
+      const list = plugin.daydeskToday();
       const q1 = el.createDiv({ cls: 'corpus-tm-q' });
-      q1.createDiv({ cls: 'corpus-tm-label', text: 'To do today' });
-      q1.createDiv({ cls: 'corpus-tm-hint', text: 'Paste a list, or import one from a note (its open checkboxes and list lines). One item per line.' });
-      const ta = q1.createEl('textarea', { attr: { placeholder: '- answer the editor\n- 2 pomodoros on chapter 3\n- groceries' } });
-      ta.value = st.todo || '';
-      ta.oninput = () => { st.todo = ta.value; plugin.saveTouchesSoon(); };
-      const r1 = q1.createDiv({ cls: 'corpus-tm-row' });
-      r1.createEl('button', { cls: 'corpus-btn', text: 'Import from a note' }).onclick = () => new FileSuggest(this.app, async f => {
-        const items = plugin.todoLines(await this.app.vault.read(f));
-        if (!items.length) return new Notice('No open items or list lines in ' + f.basename);
-        st.todo = [st.todo.trim(), ...items.map(t => '- ' + t)].filter(Boolean).join('\n'); await plugin.saveSettings(); this.render();
-      }, f => f.extension === 'md', 'Which note holds the to-do list?').open();
-      r1.createEl('button', { cls: 'corpus-btn', text: 'Import from the clipboard' }).onclick = async () => {
-        try { const items = plugin.todoLines(await navigator.clipboard.readText()); if (!items.length) return new Notice('Nothing to import on the clipboard.');
-          st.todo = [st.todo.trim(), ...items.map(t => '- ' + t)].filter(Boolean).join('\n'); await plugin.saveSettings(); this.render(); }
-        catch (e) { new Notice('Could not read the clipboard: ' + (e && e.message || e)); }
-      };
-      if (st.todo.trim()) r1.createEl('a', { cls: 'corpus-grey-link', text: 'clear' }).onclick = async () => { st.todo = ''; await plugin.saveSettings(); this.render(); };
+      const h1 = q1.createDiv({ cls: 'corpus-tm-label' });
+      h1.appendText('Today');
+      if (list.length) h1.createSpan({ cls: 'corpus-dim corpus-small', text: `  ${list.filter(x => x.done).length} of ${list.length} done` });
+      if (!list.length) q1.createDiv({ cls: 'corpus-tm-hint', text: 'Nothing on today\'s list yet. Tick what goes on it below.' });
+      const box = q1.createDiv({ cls: 'corpus-dd-list' });
+      for (const it of list) {
+        const row = box.createDiv({ cls: 'corpus-dd-row' + (it.done ? ' corpus-dd-done' : '') });
+        const cb = row.createEl('input', { type: 'checkbox' }); cb.checked = !!it.done;
+        cb.onchange = async () => { await plugin.daydeskDone(it.key, cb.checked); this.render(); };
+        row.createSpan({ cls: 'corpus-dd-text', text: it.text });
+        if (it.tag) row.createSpan({ cls: 'corpus-dd-tag', text: it.tag });
+        if (!it.done) this.easeChip(row, it);
+        const x = row.createEl('a', { cls: 'corpus-grey-link corpus-dd-x', text: '×' }); x.title = 'Take it off today\'s list';
+        x.onclick = async () => { await plugin.daydeskPick(it.key, false); this.render(); };
+      }
 
-      // check-in times
-      const q2 = el.createDiv({ cls: 'corpus-tm-q' });
-      q2.createDiv({ cls: 'corpus-tm-label', text: 'Check-ins' });
-      q2.createDiv({ cls: 'corpus-tm-hint', text: 'Times to stop and look at the plan. Claude may move or add some; its answer replaces these when you save it. You are asked to set each one as a phone alarm.' });
-      const list = q2.createDiv({ cls: 'corpus-dd-checkins' });
+      // ---- what to choose from: the Massline, my own list, what's coming up; ranked by ease
+      const n = cands.massline.length + cands.mine.length + cands.events.length;
+      const open = st.poolOpen || !list.length;
+      const q2 = el.createDiv({ cls: 'corpus-tm-q corpus-dd-pool' });
+      const h2 = q2.createDiv({ cls: 'corpus-tm-label corpus-dd-poolh' });
+      h2.appendText(list.length ? 'Choose more' : 'Choose today\'s cadre');
+      h2.createSpan({ cls: 'corpus-dim corpus-small', text: `  ${n} to choose from, easiest first` });
+      const tog = h2.createEl('a', { cls: 'corpus-grey-link corpus-small', text: open ? (list.length ? 'done choosing' : '') : 'show' });
+      tog.onclick = async () => { st.poolOpen = !open; await plugin.saveSettings(); this.render(); };
+      if (open) {
+        const group = (title, items, hint) => {
+          const g = q2.createDiv({ cls: 'corpus-dd-group' });
+          g.createDiv({ cls: 'corpus-dd-gh', text: title });
+          if (!items.length && hint) g.createDiv({ cls: 'corpus-tm-hint', text: hint });
+          for (const it of items.slice().sort(byEase)) {
+            const row = g.createDiv({ cls: 'corpus-dd-row corpus-dd-cand' });
+            const cb = row.createEl('input', { type: 'checkbox' }); cb.title = 'Put it on today\'s list';
+            cb.onchange = async () => { await plugin.daydeskPick(it.key, true, it); this.render(); };
+            row.createSpan({ cls: 'corpus-dd-text', text: it.text });
+            if (it.tag) row.createSpan({ cls: 'corpus-dd-tag', text: it.tag });
+            this.easeChip(row, it);
+            if (it.src === 'mine') { const x = row.createEl('a', { cls: 'corpus-grey-link corpus-dd-x', text: '×' }); x.title = 'Remove from my list'; x.onclick = async () => { await plugin.daydeskRemoveMine(it.key); this.render(); }; }
+          }
+          return g;
+        };
+        group('From the Massline', cands.massline, 'Nothing in the cadre or due in the next few days.');
+        const mine = group('My list', cands.mine);
+        const add = mine.createDiv({ cls: 'corpus-task-add corpus-dd-add' });
+        const inp = add.createEl('input', { type: 'text', attr: { placeholder: 'Add a task, or paste a whole list: each line becomes a task' } });
+        const addLines = async text => { const items = plugin.todoLines(text, true); if (!items.length) return; await plugin.daydeskAddMine(items); this.render(); };
+        inp.onkeydown = e => { if (e.key === 'Enter' && inp.value.trim()) { e.preventDefault(); addLines(inp.value); } };
+        inp.onpaste = e => { const t = e.clipboardData && e.clipboardData.getData('text'); if (t && /\n/.test(t.trim())) { e.preventDefault(); addLines(t); } };
+        add.createEl('a', { cls: 'corpus-grey-link corpus-small', text: 'from a note' }).onclick = () => new FileSuggest(this.app, async f => {
+          const items = plugin.todoLines(await this.app.vault.read(f));
+          if (!items.length) return new Notice('No open items or list lines in ' + f.basename);
+          await plugin.daydeskAddMine(items); this.render();
+        }, f => f.extension === 'md', 'Which note holds the list?').open();
+        setTimeout(() => { if (!list.length && !cands.mine.length) inp.focus(); }, 30);
+        group('Coming up', cands.events, 'Nothing dated in the next few days.');
+      }
+
+      // ---- check-ins and the plan
+      const q3 = el.createDiv({ cls: 'corpus-tm-q' });
+      q3.createDiv({ cls: 'corpus-tm-label', text: 'Check-ins' });
+      q3.createDiv({ cls: 'corpus-tm-hint', text: 'Times to stop and look at the list. Claude may move or add some; saving its plan replaces these, and you are asked to set each as a phone alarm.' });
+      const ckl = q3.createDiv({ cls: 'corpus-dd-checkins' });
       const keep = () => { st.base = st.checkins.map(c => ({ time: c.time, label: c.label })); };
       st.checkins.sort((a, b) => a.time.localeCompare(b.time)).forEach((ck, i) => {
-        const row = list.createDiv({ cls: 'corpus-dd-alarm' });
+        const row = ckl.createDiv({ cls: 'corpus-dd-alarm' });
         const t = row.createEl('input', { type: 'time' }); t.value = ck.time;
         t.onchange = async () => { if (hmMin(t.value) != null) { ck.time = t.value; ck.fired = hmMin(t.value) <= hmMin(hhmm()); ck.set = false; keep(); await plugin.saveSettings(); } };
         const l = row.createEl('input', { type: 'text', attr: { placeholder: 'what to check' } }); l.value = ck.label === 'Check-in' ? '' : ck.label;
@@ -2544,19 +2581,27 @@ class DaydeskView extends ItemView {
         if (IS_ANDROID) row.createEl('a', { cls: 'corpus-yellow-a', text: ck.set ? 'alarm set ✓' : 'set alarm' }).onclick = async () => { window.open(alarmIntent(ck.time, ck.label), '_system'); ck.set = true; await plugin.saveSettings(); this.render(); };
         row.createEl('a', { cls: 'corpus-grey-link', text: '×' }).onclick = async () => { st.checkins.splice(i, 1); keep(); await plugin.saveSettings(); this.render(); };
       });
-      const r2 = q2.createDiv({ cls: 'corpus-tm-row' });
-      r2.createEl('button', { cls: 'corpus-btn', text: '+ Check-in' }).onclick = async () => {
+      const r3 = q3.createDiv({ cls: 'corpus-tm-row' });
+      r3.createEl('button', { cls: 'corpus-btn', text: '+ Check-in' }).onclick = async () => {
         const last = st.checkins.length ? hmMin(st.checkins[st.checkins.length - 1].time) : 8 * 60;
-        const n = Math.min(23 * 60, last + 120); st.checkins.push({ time: `${pad(Math.floor(n / 60))}:${pad(n % 60)}`, label: 'Check-in' }); keep(); await plugin.saveSettings(); this.render();
+        const m = Math.min(23 * 60, last + 120); st.checkins.push({ time: `${pad(Math.floor(m / 60))}:${pad(m % 60)}`, label: 'Check-in' }); keep(); await plugin.saveSettings(); this.render();
       };
-      r2.createEl('button', { cls: 'corpus-btn', text: 'Set alarms on the phone' }).onclick = () => new AlarmsModal(this.app, plugin, st.checkins).open();
+      r3.createEl('button', { cls: 'corpus-btn', text: 'Set alarms on the phone' }).onclick = () => new AlarmsModal(this.app, plugin, st.checkins).open();
 
-      // send and save
-      const acts = el.createDiv({ cls: 'corpus-tm-acts' });
+      const q4 = el.createDiv({ cls: 'corpus-tm-q' });
+      q4.createDiv({ cls: 'corpus-tm-label', text: 'Plan the day' });
+      q4.createDiv({ cls: 'corpus-tm-hint', text: 'Claude schedules today\'s list from how easy each task is, what is fixed today, and how your attention runs (your Tomorrow profile and when you took your meds).' });
+      const mr = q4.createDiv({ cls: 'corpus-tm-row' });
+      mr.createSpan({ cls: 'corpus-small', text: 'Meds taken at' });
+      const mi = mr.createEl('input', { type: 'time' }); mi.value = st.meds || '';
+      mi.onchange = async () => { st.meds = mi.value; await plugin.saveSettings(); };
+      mr.createEl('a', { cls: 'corpus-grey-link corpus-small', text: 'now' }).onclick = async () => { st.meds = mi.value = hhmm(); await plugin.saveSettings(); };
+      const acts = q4.createDiv({ cls: 'corpus-tm-acts' });
       const go = acts.createEl('button', { cls: 'corpus-btn corpus-btn-start', text: 'Plan the day in Claude' });
-      const save = acts.createEl('button', { cls: 'corpus-btn', text: 'Save Claude\'s answer as today\'s plan' });
-      const msg = el.createDiv({ cls: 'corpus-tm-hint corpus-tm-msg' });
+      const save = acts.createEl('button', { cls: 'corpus-btn', text: 'Save Claude\'s plan' });
+      const msg = q4.createDiv({ cls: 'corpus-tm-hint corpus-tm-msg' });
       go.onclick = async () => {
+        if (!list.filter(x => !x.done).length) return msg.setText('Put something on today\'s list first.');
         try { msg.setText(`${await plugin.toClaude(await plugin.daydeskPrompt())} Send it, copy Claude's whole answer, then press Save.`); }
         catch (e) { plugin.log('daydesk prompt failed: ' + (e && e.stack || e)); msg.setText('Could not make the prompt: ' + (e && e.message || e)); }
       };
@@ -2569,17 +2614,17 @@ class DaydeskView extends ItemView {
       const planFile = plugin.daydeskFile(today);
       if (planFile) {
         const plan = parseDayPlan(await this.app.vault.cachedRead(planFile));
-        const q3 = el.createDiv({ cls: 'corpus-tm-load' });
-        const h = q3.createDiv({ cls: 'corpus-tm-label' }); h.appendText('Today\'s plan  ');
+        const q5 = el.createDiv({ cls: 'corpus-tm-load' });
+        const h = q5.createDiv({ cls: 'corpus-tm-label' }); h.appendText('Today\'s plan  ');
         h.createEl('a', { cls: 'corpus-yellow-a', text: 'open' }).onclick = () => plugin.openFile(planFile, null, 'tab');
         const nowMin = hmMin(hhmm());
         for (const b of plan.blocks) {
-          const r = q3.createDiv({ cls: 'corpus-tm-day corpus-dd-block' + (b.done ? ' corpus-dim' : '') + (hmMin(b.start) <= nowMin && nowMin < hmMin(b.end) ? ' corpus-tm-on' : '') });
+          const r = q5.createDiv({ cls: 'corpus-tm-day corpus-dd-block' + (b.done ? ' corpus-dim' : '') + (hmMin(b.start) <= nowMin && nowMin < hmMin(b.end) ? ' corpus-tm-on' : '') });
           r.createSpan({ cls: 'corpus-tm-d', text: `${b.start}–${b.end}` });
           r.createSpan({ text: b.text });
           if (b.min > 0 && !b.done) r.createEl('a', { cls: 'corpus-yellow-a', text: `▶ ${b.min} min` }).onclick = async () => { await plugin.timerStart(b.min); await plugin.openView(VIEW_TIMER); };
         }
-        if (!plan.blocks.length) q3.createDiv({ cls: 'corpus-tm-hint', text: 'No timed blocks found in the plan.' });
+        if (!plan.blocks.length) q5.createDiv({ cls: 'corpus-tm-hint', text: 'No timed blocks found in the plan.' });
       }
     } catch (e) { this.plugin.log('daydesk failed: ' + (e && e.stack || e)); el.createDiv({ cls: 'corpus-note', text: 'The Daydesk hit an error: ' + (e && e.message || e) }); }
   }
@@ -5011,15 +5056,80 @@ module.exports = class Core extends Plugin {
     this.app.workspace.setActiveLeaf(leaf, { focus: true });
     if (leaf.view instanceof DaydeskView) await leaf.view.render();
   }
-  /** Today's to-do list and check-ins, kept in settings; a new day starts with the same check-in times, unset and unfired. */
+  /** The Daydesk's day, kept in settings. A new day keeps the check-in times, the ease ratings and the undone items of my own list;
+   *  today's list starts empty. */
   daydeskState() {
     const S = this.settings, today = day();
     let st = S.daydesk;
-    if (!st || typeof st !== 'object') st = S.daydesk = { day: today, todo: '', checkins: DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' })) };
+    if (!st || typeof st !== 'object') st = S.daydesk = { day: today, checkins: DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' })) };
     if (!Array.isArray(st.checkins)) st.checkins = [];
-    if (st.day !== today) { st.day = today; st.todo = ''; st.checkins = (st.base || DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' }))).map(c => ({ time: c.time, label: c.label })); }
-    if (typeof st.todo !== 'string') st.todo = '';
+    if (!Array.isArray(st.mine)) st.mine = [];
+    if (!st.pick || typeof st.pick !== 'object') st.pick = {};
+    if (!st.ease || typeof st.ease !== 'object') st.ease = {};
+    if (typeof st.todo === 'string') { for (const t of this.todoLines(st.todo)) if (!st.mine.some(m => m.text === t)) st.mine.push({ text: t }); delete st.todo; }   // 0.7.0's text box
+    if (st.day !== today) {
+      const doneMine = new Set(Object.values(st.pick).filter(p => p.done && p.src === 'mine').map(p => p.text));
+      st.mine = st.mine.filter(m => !doneMine.has(m.text));
+      st.day = today; st.pick = {}; st.poolOpen = false; st.meds = '';
+      st.checkins = (st.base || DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' }))).map(c => ({ time: c.time, label: c.label }));
+    }
     return st;
+  }
+  /** What today's list can be chosen from, leaving out what is already on it: the Massline's cadre and what it has due soon,
+   *  my own list, and the deadlines and project tasks of the next few days. */
+  async daydeskCandidates() {
+    const st = this.daydeskState(), today = day(), end = day(addDays(todayDate(), DAYDESK_DAYS - 1));
+    const on = k => !!st.pick[k];
+    const tagOf = (due, time) => !due ? '' : due < today ? `was due ${shortDay(due)}` : due === today ? 'today' + (time ? ' ' + time : '') : shortDay(due) + (time ? ' ' + time : '');
+    const ease = k => st.ease[k] || 0;
+    const massline = [];
+    for (const t of (await this.massline.load()) || []) {
+      if (t.done || !(t.cadre || (t.due && t.due <= end))) continue;
+      const text = unlink(t.text), key = 'ml:' + t.text.toLowerCase();
+      if (on(key)) continue;
+      massline.push({ key, src: 'massline', text, ml: t.text, cadre: !!t.cadre, due: t.due || '', tag: [t.cadre ? 'cadre' : '', tagOf(t.due, t.time)].filter(Boolean).join(' · '), ease: ease(key) });
+    }
+    const mine = st.mine.map((m, i) => ({ key: 'my:' + m.text.toLowerCase(), src: 'mine', text: m.text, order: i, tag: '' })).filter(m => !on(m.key)).map(m => ({ ...m, ease: ease(m.key) }));
+    const events = (await this.calendarItems())
+      .filter(x => x.kind !== 'session' && !x.massline && x.kind !== 'cadre' && x.date >= today && x.date <= end)
+      .map(x => { const key = 'ev:' + x.date + ':' + String(x.label || x.short).toLowerCase(); return { key, src: 'event', text: String(x.short || x.label), due: x.date, tag: `${x.kind === 'task' ? 'project task' : x.kind} · ${tagOf(x.date, x.time)}`, ease: ease(key) }; })
+      .filter(x => !on(x.key));
+    return { massline, mine, events };
+  }
+  /** Today's list: undone first, easiest first. */
+  daydeskToday() {
+    const st = this.daydeskState();
+    return Object.entries(st.pick).map(([key, p]) => ({ key, ...p, ease: st.ease[key] || 0 }))
+      .sort((a, b) => (a.done ? 1 : 0) - (b.done ? 1 : 0) || byEase(a, b));
+  }
+  async daydeskPick(key, on, it) {
+    const st = this.daydeskState();
+    if (on && it) st.pick[key] = { text: it.text, src: it.src, tag: it.tag || '', due: it.due || '', ml: it.ml || '', cadre: !!it.cadre, done: false, order: Date.now() };
+    else delete st.pick[key];
+    await this.saveSettings();
+  }
+  async daydeskSetEase(key, n) { this.daydeskState().ease[key] = n; await this.saveSettings(); }
+  async daydeskAddMine(items) {
+    const st = this.daydeskState();
+    for (const t of items) if (!st.mine.some(m => m.text.toLowerCase() === t.toLowerCase())) st.mine.push({ text: t });
+    st.poolOpen = true;
+    await this.saveSettings();
+  }
+  async daydeskRemoveMine(key) { const st = this.daydeskState(); st.mine = st.mine.filter(m => 'my:' + m.text.toLowerCase() !== key); await this.saveSettings(); }
+  /** Tick or untick an item on today's list; a Massline item is ticked (or unticked) in the Massline too. */
+  async daydeskDone(key, done) {
+    const st = this.daydeskState(), p = st.pick[key];
+    if (!p) return;
+    p.done = done;
+    await this.saveSettings();
+    if (p.src === 'massline' && p.ml) {
+      await this.massline.mutate(ts => {
+        const t = done ? ts.find(x => !x.done && x.text === p.ml) : ts.find(x => x.done && x.text === p.ml);
+        if (!t) return false;
+        t.done = done ? day() : '';
+        if (!done) t.cadre = p.cadre;
+      });
+    }
   }
   /** The newest Daydesk plan saved for a day. */
   daydeskFile(iso) {
@@ -5031,7 +5141,7 @@ module.exports = class Core extends Plugin {
     }
     return found;
   }
-  /** Today and the next few days by day, the next deadlines after them, and what is overdue. */
+  /** Today and the next few days by day, and the next deadlines after them. */
   async daydeskAhead() {
     const all = (await this.calendarItems()).filter(x => x.kind !== 'session');
     const today = day(), end = day(addDays(todayDate(), DAYDESK_DAYS - 1));
@@ -5045,54 +5155,59 @@ module.exports = class Core extends Plugin {
     const days = new Map();
     for (const x of items) { if (!days.has(x.date)) days.set(x.date, []); days.get(x.date).push(x); }
     const later = all.filter(x => x.date > end && (x.kind === 'deadline' || x.kind === 'application') && daysUntil(x.date) <= 21).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
-    const overdue = all.filter(x => x.date < today && (x.kind === 'cadre' || x.kind === 'task')).sort((a, b) => a.date.localeCompare(b.date));
-    return { days: [...days], later, overdue, items };
+    return { days: [...days], later, items };
   }
-  /** The items in a to-do note or pasted text: open checkboxes, list lines, or plain lines. Done items are left out. */
-  todoLines(text) {
+  /** The items in a to-do note: open checkboxes and list lines, or plain lines when it has none. Pasted text (`every`): every line
+   *  but headings. Done items are left out either way. */
+  todoLines(text, every) {
     const body = String(text).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
     const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
     const listy = lines.filter(l => /^([-*+]|\d+[.)])\s+/.test(l));
-    return (listy.length ? listy : lines.filter(l => !/^#/.test(l)))
+    return (listy.length && !every ? listy : lines.filter(l => !/^#/.test(l)))
       .filter(l => !/^[-*+]\s*\[[xX]\]/.test(l))
       .map(l => l.replace(/^([-*+]|\d+[.)])\s+(\[.\]\s*)?/, '').trim()).filter(Boolean);
   }
   async daydeskPrompt() {
     const st = this.daydeskState(), today = day(), now = hhmm();
+    const list = this.daydeskToday();
     const ahead = await this.daydeskAhead();
     const kindTag = { deadline: 'deadline', application: 'application', cadre: 'cadre', task: 'to do' };
-    const tasks = (await this.massline.load()) || [];
-    const cadre = tasks.filter(t => t.cadre && !t.done).sort(byDate).map(t => `- ${unlink(t.text)}${t.due ? ` (due ${t.due})` : ''}`);
-    const todo = this.todoLines(st.todo);
     const lastNight = this.tomorrowFile(today);
     const lastNightText = lastNight ? (await this.app.vault.cachedRead(lastNight)).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim() : '';
     let profile = '';
     try { profile = await this.tomorrowProfileText(); } catch (_) {}
     const t = this.timerState();
     const timer = t.end ? `A ${Math.round(t.total / 60000)}-minute timer is running, with ${Math.ceil((t.end - Date.now()) / 60000)} minutes left.` : '';
+    const todays = (ahead.days.find(([d]) => d === today) || [null, []])[1];
+    const fixed = todays.filter(x => x.time).map(x => `- ${x.time} ${String(x.label || x.short).replace(/^cadre: /, '')}`);
+    const line = x => `- [${EASE[x.ease] || 'ease not rated'}] ${x.text}${x.tag ? ` (${x.tag})` : ''}`;
     return [
       `Plan my day, ${longDay(today)}. It is now ${now}.`, '',
-      'Make a plan from now to bedtime, scheduled to the minute, with work blocks I can run on a timer and check-ins where I stop, look at the plan and adjust it. I set each check-in as an alarm on my phone, so choose them carefully: at the turns of the day, before anything I can\'t miss, and often enough that I can\'t drift for hours. Keep my check-in times unless there is a reason to move them, and say the reason.',
+      'Below is my list for today, each task rated by how easy it is to do. Schedule it from now to bedtime, to the minute, around what is fixed today and around how my attention runs:',
+      '- Start with something easy, to get moving; once I am going, put the hard tasks in my best hours.',
+      '- Use what my profile says about my attention, and when I took my medication, to find those hours and the dips. Put easy, small or admin tasks in the dips.',
+      '- Break long or hard tasks into timer-sized pieces with short breaks, and keep meals and moving about in the plan.',
+      '- Work only from my list. If it will not all fit, say at the top what to leave for another day.',
+      '- Check-ins are alarms on my phone where I stop and look at the plan. Keep my times unless there is a reason to move one, and say the reason.',
       ...(profile ? ['', '## How I work and what gets in the way', '', profile] : []),
-      '', '## Today and the next few days',
-      ...(ahead.days.length ? ahead.days.map(([d, list]) => `- ${d === today ? 'Today' : shortDay(d)}: ${list.map(x => `${x.time ? x.time + ' ' : ''}[${kindTag[x.kind] || x.kind}] ${String(x.label || x.short).replace(/^cadre: /, '')}`).join('; ')}`) : ['- Nothing dated.']),
+      '', '## Medication', st.meds ? `Taken at ${st.meds} today.` : 'Not noted today.',
+      '', '## Today\'s list', ...(list.filter(x => !x.done).map(line)),
+      ...(list.some(x => x.done) ? ['', 'Already done today:', ...list.filter(x => x.done).map(x => `- ${x.text}`)] : []),
+      '', '## Fixed today', ...(fixed.length ? fixed : ['- Nothing with a set time.']),
+      '', '## The next few days', ...(ahead.days.filter(([d]) => d !== today).map(([d, l]) => `- ${shortDay(d)}: ${l.map(x => `${x.time ? x.time + ' ' : ''}[${kindTag[x.kind] || x.kind}] ${String(x.label || x.short).replace(/^cadre: /, '')}`).join('; ')}`)),
       ...(ahead.later.length ? ['', 'Deadlines after that:', ...ahead.later.map(x => `- ${x.date} (in ${daysUntil(x.date)} days): ${x.label || x.short}`)] : []),
-      ...(ahead.overdue.length ? ['', '## Overdue', ...ahead.overdue.map(x => `- ${x.label || x.short} (was due ${x.date})`)] : []),
-      '', '## My to-do list for today', ...(todo.length ? todo.map(x => '- ' + x) : ['- (nothing listed: plan from the deadlines and the cadre)']),
-      ...(cadre.length ? ['', '## My cadre (the only things I let myself work on)', ...cadre] : []),
       ...(lastNightText ? ['', '## The plan I made last night for today', lastNightText] : []),
       ...(timer ? ['', timer] : []),
       '', '## My check-in times', ...(st.checkins.length ? st.checkins.map(c => `- ${c.time} ${c.label}`) : ['- none yet: propose them']),
       '', '## What to send back',
-      'If something on the list can\'t fit today, say so in one line at the top and say when it should go instead. Put the work that the nearest deadline needs first.',
-      'Each work block: a start and end to the minute, what counts as finished, the first physical action, and a timer length (⏱ minutes) when the block should be run on a timer; break long work into timer-sized pieces with short breaks.',
+      'Each work block: a start and end to the minute, the task from my list in its own words, what counts as finished, the first physical action, and a timer length (⏱ minutes) when it should run on a timer.',
       'Each check-in: a time and the one question to ask myself then.',
       '', 'Reply with the file only: no code fences, no comments before or after. Use exactly this form:', '',
       '---', 'type: daydesk', `date: ${today}`, `created: ${today} ${now}`, '---', '',
       `# ${longDay(today)}`, '',
       '## Check-ins', '- ⏰ `HH:MM` the question to ask myself', '',
-      '## Plan', '- [ ] `HH:MM–HH:MM` the block: what counts as finished · the first action ⏱ 25', '',
-      '## Not today', '- item: when instead',
+      '## Plan', '- [ ] `HH:MM–HH:MM` the task: what counts as finished · the first action ⏱ 25', '',
+      '## Not today', '- task: when instead',
     ].join('\n');
   }
   async saveDaydesk(text) {

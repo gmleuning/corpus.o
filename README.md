@@ -2,7 +2,17 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.2. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.7.3. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.3
+
+The Daydesk is now a small Massline for the day:
+
+- **Today**: a checklist. Ticking an item that came from the Massline ticks it in the Massline too (unticking puts it back, in the cadre if it was there).
+- **Choose today's cadre**: everything you could do today, in three groups, each ranked easiest first: *From the Massline* (the cadre and what is due in the next few days), *My list* (type a task and press Enter, or paste a whole list: every line becomes a checkbox at once; or take a list from a note), and *Coming up* (deadlines and project tasks of the next few days). Tick a row to put it on today's list; *done choosing* folds the list away.
+- **Ease**: each row has an easy / medium / hard chip; click to change it. Ratings are remembered.
+- **Plan the day in Claude** now sends only today's list, with each task's ease, what is fixed today, when you took your meds, and your Tomorrow profile, and asks for easy work first, hard work in your best hours and small tasks in the dips.
+- The overdue paragraph is gone. Undone items on your own list carry over to the next day; today's list starts fresh. The 0.7.0 to-do text moves into *My list*.
 
 ## What changed in 0.7.2
 

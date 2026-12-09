@@ -418,6 +418,28 @@ body.is-phone .corpus-ingest-mode { grid-template-columns: 1fr; }
 body.is-phone .corpus-ingest-props { margin-left: 0; }
 
 /* Daydesk */
+/* today's list and the pool: checkbox rows like the Massline */
+.corpus-dd-list, .corpus-dd-group { display: flex; flex-direction: column; max-width: 760px; }
+.corpus-dd-row { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; border-bottom: 1px solid #eee; font-size: 15px; line-height: 1.4; }
+.corpus-dd-row input[type="checkbox"] { flex: none; margin: 0; transform: translateY(2px); cursor: pointer; }
+.corpus-dd-text { flex: 1; min-width: 0; }
+.corpus-dd-done .corpus-dd-text { text-decoration: line-through; color: #aaa; }
+.corpus-dd-tag { flex: none; color: #999; font-size: 12px; white-space: nowrap; }
+.corpus-dd-ease { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 9px; border: 1px solid #ddd; color: #999; cursor: pointer; white-space: nowrap; text-decoration: none; }
+.corpus-dd-ease1 { border-color: #8bc48b; color: #2e7d32; background: #eef7ee; }
+.corpus-dd-ease2 { border-color: #e0c060; color: #8a6d00; background: #fbf5e2; }
+.corpus-dd-ease3 { border-color: #e09090; color: #b71c1c; background: #fbeeee; }
+.corpus-dd-x { flex: none; }
+.corpus-dd-cand { font-size: 14px; }
+.corpus-dd-poolh { display: flex; align-items: baseline; gap: 6px; }
+.corpus-dd-poolh .corpus-grey-link { margin-left: auto; }
+.corpus-dd-group { margin: 10px 0 4px; }
+.corpus-dd-gh { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: #888; margin-bottom: 2px; }
+.corpus-dd-add { margin-top: 6px; align-items: center; }
+.corpus-aaa .corpus-dd-add input[type="text"] { background: #fff; color: #111; border: 1px solid #ccc; border-radius: 3px; box-shadow: none; height: 32px; padding: 2px 8px; font-size: 14px; }
+.corpus-aaa .corpus-tm-row input[type="time"] { background: #fff; color: #111; border: 1px solid #ccc; border-radius: 3px; box-shadow: none; height: 30px; padding: 2px 8px; }
+body.is-phone .corpus-dd-row { flex-wrap: wrap; }
+body.is-phone .corpus-dd-text { flex-basis: 70%; }
 .corpus-dd-checkins { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 .corpus-dd-alarm { display: flex; gap: 10px; align-items: center; margin: 4px 0; }
 .corpus-aaa .corpus-dd-alarm input[type="time"], .corpus-aaa .corpus-dd-alarm input[type="text"] { background: #fff; color: #111; border: 1px solid #ccc; border-radius: 3px; box-shadow: none; height: 30px; padding: 2px 8px; font-size: 14px; }

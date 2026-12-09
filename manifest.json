@@ -1,7 +1,7 @@
 {
   "id": "corpus-o",
   "name": "corpus.o",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "minAppVersion": "1.5.0",
   "description": "The writing desk: pieces and their desks, the Massline, the calendar and projects, on desktop and Android. Backup, desk scripts and Word export are desktop only.",
   "author": "Grant Leuning",
