@@ -2,7 +2,14 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.6.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+Version 0.7.0. Formerly called CORE (plugin id `core`); renamed in 0.4.0 because another community plugin already uses the id `core`.
+
+## What changed in 0.7.0
+
+- **Daydesk** (top bar, right; also a command): today and the next three days of deadlines, applications and dated Massline items, the next deadlines after that, and anything overdue. Paste a to-do list or import one from a note or the clipboard (open checkboxes and list lines; done items are skipped).
+- **Check-ins**: times in the day to stop and look at the plan. *Plan the day in Claude* sends the coming days, the to-do list, the cadre, the Tomorrow profile, last night's plan and the check-ins; *Save Claude's answer* writes the plan to `_Dome/_Daydesk/YYYY-MM-DD.md`, takes its check-in times for today, and asks you to set each one as a phone alarm (on Android, each button opens the Clock app with the alarm filled in). While Obsidian is open, a notice comes at each check-in.
+- The saved plan's blocks show on the Daydesk with a button that starts the timer for each.
+- **Top bar**: Daydesk and Tomorrow replace Field map and Panel on the right (both are still commands). New setting **Daydesk folder**.
 
 ## What changed in 0.6.0
 

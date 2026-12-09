@@ -416,3 +416,13 @@ body.is-phone .corpus-mlview .corpus-ml-frame { min-height: 70vh; }
 body.is-phone .corpus-cal, body.is-phone .corpus-bcal { font-size: 11px; }
 body.is-phone .corpus-ingest-mode { grid-template-columns: 1fr; }
 body.is-phone .corpus-ingest-props { margin-left: 0; }
+
+/* Daydesk */
+.corpus-dd-checkins { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+.corpus-dd-alarm { display: flex; gap: 10px; align-items: center; margin: 4px 0; }
+.corpus-aaa .corpus-dd-alarm input[type="time"], .corpus-aaa .corpus-dd-alarm input[type="text"] { background: #fff; color: #111; border: 1px solid #ccc; border-radius: 3px; box-shadow: none; height: 30px; padding: 2px 8px; font-size: 14px; }
+.corpus-aaa .corpus-dd-alarm input[type="text"] { flex: 1; min-width: 0; }
+.corpus-dd-time { font-weight: 700; font-variant-numeric: tabular-nums; min-width: 3.2em; }
+.corpus-dd-alarm .corpus-btn { margin-left: auto; }
+.corpus-dd-block { align-items: baseline; }
+.corpus-dd-block .corpus-yellow-a { margin-left: auto; white-space: nowrap; }
