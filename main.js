@@ -397,13 +397,16 @@ function masslineParse(text) {
     if (!m) return;
     const cadre = !!m[1], isDone = m[2].toLowerCase() === 'x';
     let body = m[3].trim();
+    let pid = '';
+    const idm = /\s+\^(m-[a-z0-9]+)\s*$/.exec(body);
+    if (idm) { pid = idm[1]; body = body.slice(0, idm.index).trim(); }
     if (!body) return;
     let due = '', time = '', done = '';
     const d = body.match(/`(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?`/) || body.match(/\b(\d{4}-\d{2}-\d{2})(?:[ T](\d{1,2}:\d{2}))?\b/);
     if (d) { body = body.replace(d[0], '').trim(); if (isDone) done = d[1]; else { due = d[1]; time = d[2] ? ('0' + d[2]).slice(-5) : ''; } }
     if (isDone && !done) done = day();
     if (!body) return;
-    out.push({ id: ++seq, text: body, due, time, cadre, done });
+    out.push({ id: ++seq, pid, text: body, due, time, cadre, done });
   });
   return out;
 }
@@ -417,14 +420,15 @@ function masslineMarkdown(tasks) {
   const mass = live.filter(t => !t.cadre).sort(byDate);
   const dated = mass.filter(t => t.due), undated = mass.filter(t => !t.due);
   const fin = tasks.filter(t => t.done).sort(byDone);
-  const line = t => '- [ ] ' + (t.due ? '`' + whenOf(t) + '` ' : '') + t.text;
+  const tail = t => t.text + (t.pid ? ' ^' + t.pid : '');
+  const line = t => '- [ ] ' + (t.due ? '`' + whenOf(t) + '` ' : '') + tail(t);
   return '# Massline\n\n'
     + '> [!danger]+ Cadre — ' + cadre.length + ' of 10 slots filled\n'
     + (cadre.map(t => '> ' + line(t)).join('\n') || '> ')
     + '\n\n## Dated\n\n' + dated.map(line).join('\n')
     + '\n\n## Undated\n\n' + undated.map(line).join('\n')
     + '\n\n## Finished\n\n'
-    + fin.map(t => '- [x] `' + t.done + '` ' + t.text).join('\n') + '\n';
+    + fin.map(t => '- [x] `' + t.done + '` ' + tail(t)).join('\n') + '\n';
 }
 
 /** Pomodoro log lines -> dates. The timer writes e.g. "[🍅] Saturday, November 14 2026, 6:30 PM [[note]]". */
@@ -1183,8 +1187,10 @@ class LinkModal extends Modal {
       if (!choice) return;
       this.plugin.startProject(this.text, choice.desk);
     };
-    const m = row.createEl('button', { text: 'Just open the Massline' });
-    m.onclick = () => { this.close(); this.plugin.openMassline(true); };
+    const api = this.plugin.mlApi();
+    const it = api && api.byText(this.text);
+    const m = row.createEl('button', { text: it ? 'Open its page' : 'Just open the Massline' });
+    m.onclick = () => { this.close(); it ? api.openPage(it) : this.plugin.openMassline(true); };
   }
   onClose() { this.contentEl.empty(); }
 }
@@ -1232,13 +1238,12 @@ class DeskView extends ItemView {
     else if (!rows.length) left.createDiv({ cls: 'corpus-note', text: 'The cadre is empty.' });
     const apps = plugin.applications();
     for (const r of rows) {
-      const target = plugin.targetOf(r.t.text, apps);
+      const target = plugin.targetOf(r.t, apps);
       const e = left.createDiv({ cls: 'corpus-entry corpus-click' });
       e.createDiv({ cls: 'corpus-entry-title', text: unlink(r.t.text) });
       const meta = [target.label || 'not linked yet', r.t.due ? 'due ' + whenOf(r.t) + ` (${daysUntil(r.t.due) >= 0 ? 'in ' + daysUntil(r.t.due) + ' days' : -daysUntil(r.t.due) + ' days ago'})` : '', r.at ? `${r.how || 'touched'} ${agoText(r.at)}` : ''].filter(Boolean).join(' · ');
       const md = e.createDiv({ cls: 'corpus-entry-d', text: meta });
-      const lk = ((plugin.settings.touch && plugin.settings.touch.links) || {})[String(r.t.text).toLowerCase()];
-      const pf = lk && lk.type === 'project' ? this.app.vault.getAbstractFileByPath(lk.path) : null;
+      const pf = plugin.entryProjectFile(r.t);
       if (pf instanceof TFile && !plugin.projectFolder(pf)) {
         const mk = md.createEl('a', { cls: 'corpus-grey-link corpus-make-desk', text: 'make desk' });
         mk.addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); plugin.makeProjectDesk(pf); }, true);
@@ -2431,6 +2436,8 @@ class MasslineView extends ItemView {
   getDisplayText() { return 'Massline'; }
   getIcon() { return 'list-checks'; }
   async onOpen() {
+    // the Massline plugin draws the list when it is enabled; this tab then becomes its view
+    if (this.plugin.mlApi()) { setTimeout(() => this.leaf.setViewState({ type: 'massline-view', active: true }), 0); return; }
     this.contentEl.addClass('corpus-mlview');
     this.addAction('file-search', 'Locate massline.html', () => this.plugin.locateMassline('html'));
     this.addAction('search', 'Locate the Massline file', () => this.plugin.locateMassline('md'));
@@ -2784,7 +2791,7 @@ class NaSettingTab extends PluginSettingTab {
     field('annotationsFolder', 'Annotations folder', 'Not used since annotations live in the source notes.');
     field('inboxFolder', 'Inbox folder');
     field('poolFolder', 'Pool folder', 'Cut passages and notes open to every piece.');
-    new Setting(el).setName('Massline file').setDesc('The note the cadre and the Massline are kept in.')
+    new Setting(el).setName('Massline file').setDesc('The note the cadre and the Massline are kept in. If the Massline plugin is enabled, its own setting is used instead.')
       .addText(t => t.setValue(p.settings.masslineFile).onChange(async v => { p.settings.masslineFile = v.trim() || DEFAULT_SETTINGS.masslineFile; await p.saveSettings(); p.reloadMassline(); p.refresh(); }))
       .addButton(b => b.setButtonText('Locate').onClick(() => p.locateMassline('md')));
     new Setting(el).setName('Massline page').setDesc('massline.html, shown in the Massline tab. Empty: the one beside the Massline file.')
@@ -3140,7 +3147,8 @@ module.exports = class Core extends Plugin {
     const later = obsidian.debounce(() => this.refresh(), 700, true);
     this.registerEvent(this.app.metadataCache.on('changed', later));
     this.registerEvent(this.app.vault.on('modify', async f => {
-      if (f.path === normalizePath(this.settings.masslineFile)) {
+      const mlf = this.massline.file();
+      if (mlf ? f.path === mlf.path : f.path === normalizePath(this.settings.masslineFile)) {
         const t = await this.app.vault.read(f);
         if (t !== this.mlWritten) this.reloadMassline();
         deskSoon();
@@ -3162,6 +3170,7 @@ module.exports = class Core extends Plugin {
     this.app.workspace.onLayoutReady(async () => {
       this.layoutReady = true;
       await this.loadProjects();
+      setTimeout(() => this.migrateEntryLinks().catch(e => this.log('massline link move failed: ' + (e && e.stack || e))), 3000);
       this.showNav();
       this.sizes = new Map(this.app.vault.getFiles().map(f => [f.path, f.stat.size]));
       setTimeout(() => this.syncApplications(), 4000);
@@ -3461,7 +3470,44 @@ module.exports = class Core extends Plugin {
       }).catch(() => {});
     } catch (_) {}
   }
+  /** The Massline plugin's API when it is enabled, else null: corpus.o then keeps the Massline itself, as before. */
+  mlApi() { const p = this.app.plugins && this.app.plugins.getPlugin && this.app.plugins.getPlugin('massline'); return p && p.api ? p.api : null; }
+  /** The project file a Massline item leads to, if any (for the desk's "make desk" link). */
+  entryProjectFile(t) {
+    const a = this.mlApi();
+    if (a) {
+      const i = a.info(t), first = i.attached[0];
+      const lp = first && /^\[\[([^\]|#]+)/.exec(first);
+      const f = lp && this.app.metadataCache.getFirstLinkpathDest(lp[1], i.page ? i.page.path : '');
+      if (f instanceof TFile && this.projects().some(p => p.file === f)) return f;
+      if (first) return null;
+    }
+    const lk = ((this.settings.touch && this.settings.touch.links) || {})[String(t.text).toLowerCase()];
+    return lk && lk.type === 'project' ? this.app.vault.getAbstractFileByPath(lk.path) : null;
+  }
+  /** Once, with the Massline plugin on: move the links kept by item text onto the items' pages (first attachment). */
+  async migrateEntryLinks() {
+    const a = this.mlApi(), T = this.settings.touch;
+    if (!a || !T || !T.links || T.linksMovedToPages) return;
+    const ts = (await a.load()) || [];
+    const moved = {}, left = {};
+    for (const [k, L] of Object.entries(T.links)) {
+      const it = ts.find(t => !t.done && t.text.toLowerCase() === k) || ts.find(t => t.text.toLowerCase() === k);
+      const ref = !L ? null : L.type === 'desk' ? 'desk:' + L.desk : L.path ? `[[${String(L.path).replace(/\.md$/, '')}]]` : null;
+      if (!it || !ref) { left[k] = L; continue; }
+      if (!a.info(it).attached.length) await a.attach(it, ref, true);
+      moved[k] = L;
+    }
+    T.linksMovedFromCore = moved;
+    T.links = left;
+    T.linksMovedToPages = true;
+    await this.saveSettings();
+    if (Object.keys(moved).length) new Notice(`Massline: ${Object.keys(moved).length} cadre links moved onto their items' pages.`, 8000);
+    this.refresh();
+  }
   async openMassline(focus) {
+    const a = this.mlApi();
+    if (a) return a.open(focus);
     let leaf = this.app.workspace.getLeavesOfType(VIEW_MASSLINE)[0];
     if (!leaf) { leaf = this.app.workspace.getLeaf('tab'); await leaf.setViewState({ type: VIEW_MASSLINE, active: !!focus }); }
     if (focus) this.app.workspace.revealLeaf(leaf);
@@ -3545,6 +3591,12 @@ module.exports = class Core extends Plugin {
   }
   /** Remember where a Massline entry leads (kept in corpus.o's data, so the Massline text stays as you wrote it). */
   async setEntryLink(text, link) {
+    const a = this.mlApi(), it = a && a.byText(text);
+    if (it) {
+      await a.attach(it, link.type === 'desk' ? 'desk:' + link.desk : `[[${String(link.path).replace(/\.md$/, '')}]]`, true);
+      this.refresh();
+      return;
+    }
     const T = this.settings.touch || (this.settings.touch = { ml: {}, files: {} });
     (T.links || (T.links = {}))[String(text).toLowerCase()] = link;
     await this.saveSettings();
@@ -4252,6 +4304,13 @@ module.exports = class Core extends Plugin {
   }
   /** Where a Massline item leads: a [[link]] in it, the article it names, the application it names, else the Massline. */
   targetOf(text, apps) {
+    const a = this.mlApi();
+    if (a) {
+      const it = text && typeof text === 'object' ? text : a.byText(text);
+      const p = it && a.primary(it);
+      if (p && p.kind !== 'missing') return { label: (p.kind === 'project' ? 'project: ' : '') + p.label, open: p.open };
+    }
+    if (text && typeof text === 'object') text = text.text;
     const t = String(text), low = t.toLowerCase();
     const L = (this.settings.touch && this.settings.touch.links || {})[low];
     if (L && (L.type === 'file' || L.type === 'project')) { const f = this.app.vault.getAbstractFileByPath(L.path); if (f instanceof TFile) return { label: (L.type === 'project' ? 'project: ' : '') + f.basename, open: () => (L.type === 'project' || this.projects().some(p => p.file === f)) ? this.openProject(f) : this.openFile(f, null, 'tab') }; }
@@ -4850,7 +4909,8 @@ module.exports = class Core extends Plugin {
       }
       return out2;
     };
-    const fromMassline = id => ts.filter(t => !t.done).filter(t => { const L = (S.touch && S.touch.links || {})[t.text.toLowerCase()]; return L && L.type === 'desk' && L.desk === id; })
+    const mla = this.mlApi();
+    const fromMassline = id => ts.filter(t => !t.done).filter(t => { if (mla && mla.info(t).attached.includes('desk:' + id)) return true; const L = (S.touch && S.touch.links || {})[t.text.toLowerCase()]; return L && L.type === 'desk' && L.desk === id; })
       .map(t => ({ kind: t.cadre ? 'cadre' : 'massline', title: unlink(t.text), why: (t.cadre ? 'Cadre' : 'Massline') + (t.due ? ` · due ${whenOf(t)}` : ''), go: () => this.openMassline(true) }));
     if (scope.kind === 'sources') {
       const fx = this.sourceFixes();
@@ -5019,11 +5079,18 @@ module.exports = class Core extends Plugin {
   // ------------------------------------------------------------ Massline
   makeMassline() {
     const plugin = this;
+    // With the Massline plugin enabled, everything goes through it; without it, the Massline works as before.
     return {
-      file() { const f = plugin.app.vault.getAbstractFileByPath(normalizePath(plugin.settings.masslineFile)); return f instanceof TFile ? f : null; },
-      async load() { const f = this.file(); return f ? masslineParse(await plugin.app.vault.read(f)) : null; },
+      file() { const a = plugin.mlApi(); if (a) return a.file(); const f = plugin.app.vault.getAbstractFileByPath(normalizePath(plugin.settings.masslineFile)); return f instanceof TFile ? f : null; },
+      async load() {
+        const a = plugin.mlApi();
+        if (a) { const ts = await a.load(); return ts ? ts.map(t => Object.assign({}, t)) : null; }
+        const f = this.file(); return f ? masslineParse(await plugin.app.vault.read(f)) : null;
+      },
       /** Read the file fresh, change it, write it back in the Massline page's own format. */
       async mutate(fn) {
+        const a = plugin.mlApi();
+        if (a) { if (await a.mutate(fn)) plugin.refresh(); return; }
         const f = this.file();
         if (!f) { new Notice('Massline file not found: ' + plugin.settings.masslineFile); return; }
         let ok = true;
@@ -5050,12 +5117,21 @@ module.exports = class Core extends Plugin {
       for (const t of p.tasks.filter(t => t.due && !t.done)) items.push({ date: t.due, kind: 'task', short: t.text, label: `${p.title}: ${t.text}`, open, project: p });
     }
     const dl = items.slice();
-    for (const t of (await this.massline.load()) || []) if (t.due && !t.done) {
+    const mlTasks = (await this.massline.load()) || [];
+    const mla = this.mlApi();
+    if (mla) for (const t of mlTasks.filter(t => !t.done)) {
+      const name = unlink(t.text);
+      for (const s of mla.info(t).subs.filter(s => s.due && !s.done)) {
+        const tt = s.time ? s.time + ' ' : '';
+        items.push({ date: s.due, time: s.time || '', kind: t.cadre ? 'cadre' : 'task', short: `${tt}${name}: ${s.text}`, label: `${t.cadre ? 'cadre: ' : ''}${tt}${name}: ${s.text}`, open: () => mla.openPage(t), massline: true, sub: true });
+      }
+    }
+    for (const t of mlTasks) if (t.due && !t.done) {
       const low = t.text.toLowerCase();
       if (dl.some(d => d.date === t.due && d.kind === 'application' && low.includes(d.short.toLowerCase()))) continue;
       if (dl.some(d => d.date === t.due && d.kind === 'deadline' && d.piece && !d.project && (low.includes(plainName(d.piece).toLowerCase()) || low.includes(String(d.label.split(':')[0]).toLowerCase())))) continue;
       const text = t.text.replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (a, b, c) => c || b.split('/').pop());
-      const target = this.targetOf(t.text, apps);
+      const target = this.targetOf(t, apps);
       const tt = t.time ? t.time + ' ' : '';
       items.push({ date: t.due, time: t.time || '', kind: t.cadre ? 'cadre' : 'task', short: tt + text, label: (t.cadre ? 'cadre: ' : '') + tt + text, open: () => target.open(), massline: true });
     }
