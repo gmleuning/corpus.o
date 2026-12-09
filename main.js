@@ -35,6 +35,8 @@ const VIEW_AREA = 'corpus-area';
 const VIEW_NAV = 'corpus-nav';
 const VIEW_TOMORROW = 'corpus-tomorrow';
 const VIEW_PROJECT = 'corpus-project-desk';
+const VIEW_DAYDESK = 'corpus-daydesk';
+const DAYDESK_DAYS = 4;
 const AREA_NAMES = { sources: 'Sources', research: 'Research', applications: 'Applications' };
 const STATE_START = '<!-- state of the article: rewritten by CORE from the piece\'s folders; write your own notes outside these markers -->';
 const STATE_END = '<!-- /state of the article -->';
@@ -74,6 +76,7 @@ const DEFAULT_SETTINGS = {
   reviewFolder: '_Dome/_Review',
   tomorrowFolder: '_Dome/_Tomorrow',
   tomorrowProfile: '_Dome/_Prompts/Tomorrow profile.md',
+  daydeskFolder: '_Dome/_Daydesk',
   backupTarget: 'I:\\My Drive\\_CORE',
   backupLogFolder: '_Dome/_Backups',
   openDeskOnStart: true,
@@ -972,7 +975,7 @@ async function bigCalendar(view, root, opts = {}) {
   }
 }
 
-/** The black bar across the top of every desk: ghost wordmark, Desk, Massline, a Scripts menu and Help. */
+/** The black bar across the top of every desk: ghost wordmark, Desk, Massline, a Scripts menu and Help; Daydesk and Tomorrow on the right. */
 function topBar(view, el, here) {
   const plugin = view.plugin;
   const bar = el.createDiv({ cls: 'corpus-bar' });
@@ -983,7 +986,6 @@ function topBar(view, el, here) {
   const link = (id, t, fn) => { const a = left.createEl('a', { cls: 'corpus-bar-link' + (id === here ? ' corpus-on' : ''), text: t }); a.onclick = fn; return a; };
   link('desk', 'Desk', () => plugin.openDesk());
   link('massline', 'Massline', () => plugin.openMassline(true));
-  link('tomorrow', 'Tomorrow', () => plugin.openTomorrow());
   if (DESKTOP) { const sc = link('scripts', 'Scripts ▾', async ev => {
     const menu = new obsidian.Menu();
     const list = await plugin.deskScripts();
@@ -996,8 +998,8 @@ function topBar(view, el, here) {
   link('ask', 'Ask', async () => { try { new Notice(await plugin.askClaude(view), 8000); } catch (e) { plugin.log('ask claude failed: ' + (e && e.stack || e)); new Notice('Ask Claude failed: ' + (e && e.message || e)); } });
   link('tweak', 'Tweak', async () => { try { new Notice(await plugin.tweak(), 6000); } catch (e) { plugin.log('tweak failed: ' + (e && e.stack || e)); new Notice('Tweak failed: ' + (e && e.message || e)); } });
   const right = bar.createDiv({ cls: 'corpus-bar-right' });
-  right.createEl('a', { cls: 'corpus-bar-link', text: 'Field map' }).onclick = () => plugin.openView(VIEW_FIELD);
-  right.createEl('a', { cls: 'corpus-bar-link', text: 'Panel' }).onclick = () => plugin.showPanel(true);
+  right.createEl('a', { cls: 'corpus-bar-link' + (here === 'daydesk' ? ' corpus-on' : ''), text: 'Daydesk' }).onclick = () => plugin.openDaydesk();
+  right.createEl('a', { cls: 'corpus-bar-link' + (here === 'tomorrow' ? ' corpus-on' : ''), text: 'Tomorrow' }).onclick = () => plugin.openTomorrow();
   return bar;
 }
 
@@ -2221,6 +2223,170 @@ class TomorrowView extends ItemView {
   }
 }
 
+// ================================================================ Daydesk: today on one page. The next few days' deadlines, a to-do list you paste or import,
+// check-in times, and one button that sends all of it to Claude for a plan with timers and check-in alarms; the answer is saved as the day's plan.
+/** An Android intent that opens the phone's clock app with a new alarm filled in. */
+const alarmIntent = (hm, label) => {
+  const [h, m] = hm.split(':').map(Number);
+  return `intent:#Intent;action=android.intent.action.SET_ALARM;i.android.intent.extra.alarm.HOUR=${h};i.android.intent.extra.alarm.MINUTES=${m};S.android.intent.extra.alarm.MESSAGE=${encodeURIComponent(label || 'Check-in')};B.android.intent.extra.alarm.SKIP_UI=false;end`;
+};
+const IS_ANDROID = !!(obsidian.Platform && obsidian.Platform.isAndroidApp);
+const DAYDESK_CHECKINS = ['09:00', '12:30', '15:30', '18:00'];
+/** "HH:MM" -> minutes after midnight. */
+const hmMin = s => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(s).trim()); return m ? +m[1] * 60 + +m[2] : null; };
+/** The check-ins and timed blocks in a saved day plan. */
+function parseDayPlan(text) {
+  const checkins = [], blocks = [];
+  for (const l of String(text).split(/\r?\n/)) {
+    let m = /^\s*-\s*(?:\[.\]\s*)?⏰\s*`?(\d{1,2}:\d{2})`?\s*(.*)$/.exec(l);
+    if (m) { checkins.push({ time: m[1].padStart(5, '0'), label: m[2].trim() || 'Check-in' }); continue; }
+    m = /^\s*-\s*\[(.)\]\s*`(\d{1,2}:\d{2})\s*[–-]\s*(\d{1,2}:\d{2})`\s*(.*)$/.exec(l);
+    if (m) {
+      const a = hmMin(m[2]), b = hmMin(m[3]), t = /⏱\s*(\d+)/.exec(m[4]);
+      const min = t ? +t[1] : (a != null && b != null && b > a ? b - a : 0);
+      blocks.push({ done: m[1] !== ' ', start: m[2].padStart(5, '0'), end: m[3].padStart(5, '0'), text: m[4].replace(/⏱\s*\d+\s*(min)?/, '').trim(), min });
+    }
+  }
+  return { checkins, blocks };
+}
+
+/** Asks for each check-in alarm in turn on the phone; elsewhere, says how they will come. */
+class AlarmsModal extends Modal {
+  constructor(app, plugin, checkins) { super(app); this.plugin = plugin; this.checkins = checkins; }
+  onOpen() {
+    const c = this.contentEl;
+    this.titleEl.setText('Set the check-in alarms on your phone');
+    if (!this.checkins.length) { c.createDiv({ cls: 'corpus-note', text: 'No check-in times for today.' }); return; }
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: IS_ANDROID
+      ? 'Each button opens the Clock app with the alarm filled in: check it and save it there, then come back for the next one.'
+      : 'Alarm buttons open the Clock app on Android. Here, corpus.o shows a notice at each time while Obsidian is open; on your phone, open the Daydesk and press "Set alarms" to add them to the Clock.' });
+    for (const ck of this.checkins) {
+      const row = c.createDiv({ cls: 'corpus-dd-alarm' });
+      row.createSpan({ cls: 'corpus-dd-time', text: ck.time });
+      row.createSpan({ text: ' ' + ck.label });
+      const set = row.createEl('button', { cls: 'corpus-btn', text: ck.set ? 'Set ✓' : 'Set alarm' });
+      set.onclick = async () => {
+        try { window.open(alarmIntent(ck.time, ck.label), '_system'); } catch (_) {}
+        try { await navigator.clipboard.writeText(`${ck.time} ${ck.label}`); } catch (_) {}
+        ck.set = true; set.setText('Set ✓'); await this.plugin.saveSettings();
+      };
+    }
+  }
+  onClose() { this.contentEl.empty(); }
+}
+
+class DaydeskView extends ItemView {
+  constructor(leaf, plugin) { super(leaf); this.plugin = plugin; }
+  getViewType() { return VIEW_DAYDESK; }
+  getDisplayText() { return 'Daydesk'; }
+  getIcon() { return 'sun'; }
+  async onOpen() {
+    const c = this.contentEl; c.empty(); c.addClass('corpus-desk'); c.addClass('corpus-aaa'); c.addClass('corpus-tomorrow'); c.addClass('corpus-daydesk');
+    topBar(this, c, 'daydesk');
+    this.page = c.createDiv({ cls: 'corpus-page corpus-tm-page' });
+    await this.render();
+  }
+  async render() {
+    const plugin = this.plugin, el = this.page, today = day();
+    if (!el) return;
+    try {
+      el.empty();
+      const st = plugin.daydeskState();
+      el.createDiv({ cls: 'corpus-col-h', text: 'Daydesk' });
+      el.createDiv({ cls: 'corpus-tm-label', text: longDay(today) });
+
+      // the next few days
+      const ahead = await plugin.daydeskAhead();
+      const q0 = el.createDiv({ cls: 'corpus-tm-load' });
+      q0.createDiv({ cls: 'corpus-tm-label', text: `Coming up: today and the next ${DAYDESK_DAYS - 1} days` });
+      if (!ahead.days.length) q0.createDiv({ cls: 'corpus-note', text: 'Nothing dated in the next few days.' });
+      for (const [d, list] of ahead.days) {
+        const r = q0.createDiv({ cls: 'corpus-tm-day' + (d === today ? ' corpus-tm-on' : '') });
+        r.createSpan({ cls: 'corpus-tm-d', text: d === today ? 'Today' : shortDay(d) });
+        const txt = r.createSpan();
+        list.forEach((x, i) => { if (i) txt.appendText('; '); const s = txt.createSpan({ cls: 'corpus-click' + (x.kind === 'deadline' || x.kind === 'application' ? ' corpus-tm-dl' : ''), text: (x.time ? x.time + ' ' : '') + x.short }); s.title = x.label; s.onclick = () => x.open && x.open(); });
+      }
+      if (ahead.later.length) q0.createDiv({ cls: 'corpus-tm-hint', text: 'Next deadlines after that: ' + ahead.later.map(x => `${x.short} (${shortDay(x.date)}, in ${daysUntil(x.date)} days)`).join('; ') });
+      if (ahead.overdue.length) q0.createDiv({ cls: 'corpus-tm-hint corpus-over', text: 'Overdue: ' + ahead.overdue.map(x => `${x.short} (${x.date.slice(5)})`).join('; ') });
+      const lastNight = plugin.tomorrowFile(today);
+      if (lastNight) { const a = q0.createEl('a', { cls: 'corpus-yellow-a', text: 'the plan made last night for today' }); a.onclick = () => plugin.openFile(lastNight, null, 'tab'); }
+
+      // the to-do list
+      const q1 = el.createDiv({ cls: 'corpus-tm-q' });
+      q1.createDiv({ cls: 'corpus-tm-label', text: 'To do today' });
+      q1.createDiv({ cls: 'corpus-tm-hint', text: 'Paste a list, or import one from a note (its open checkboxes and list lines). One item per line.' });
+      const ta = q1.createEl('textarea', { attr: { placeholder: '- answer the editor\n- 2 pomodoros on chapter 3\n- groceries' } });
+      ta.value = st.todo || '';
+      ta.oninput = () => { st.todo = ta.value; plugin.saveTouchesSoon(); };
+      const r1 = q1.createDiv({ cls: 'corpus-tm-row' });
+      r1.createEl('button', { cls: 'corpus-btn', text: 'Import from a note' }).onclick = () => new FileSuggest(this.app, async f => {
+        const items = plugin.todoLines(await this.app.vault.read(f));
+        if (!items.length) return new Notice('No open items or list lines in ' + f.basename);
+        st.todo = [st.todo.trim(), ...items.map(t => '- ' + t)].filter(Boolean).join('\n'); await plugin.saveSettings(); this.render();
+      }, f => f.extension === 'md', 'Which note holds the to-do list?').open();
+      r1.createEl('button', { cls: 'corpus-btn', text: 'Import from the clipboard' }).onclick = async () => {
+        try { const items = plugin.todoLines(await navigator.clipboard.readText()); if (!items.length) return new Notice('Nothing to import on the clipboard.');
+          st.todo = [st.todo.trim(), ...items.map(t => '- ' + t)].filter(Boolean).join('\n'); await plugin.saveSettings(); this.render(); }
+        catch (e) { new Notice('Could not read the clipboard: ' + (e && e.message || e)); }
+      };
+      if (st.todo.trim()) r1.createEl('a', { cls: 'corpus-grey-link', text: 'clear' }).onclick = async () => { st.todo = ''; await plugin.saveSettings(); this.render(); };
+
+      // check-in times
+      const q2 = el.createDiv({ cls: 'corpus-tm-q' });
+      q2.createDiv({ cls: 'corpus-tm-label', text: 'Check-ins' });
+      q2.createDiv({ cls: 'corpus-tm-hint', text: 'Times to stop and look at the plan. Claude may move or add some; its answer replaces these when you save it. You are asked to set each one as a phone alarm.' });
+      const list = q2.createDiv({ cls: 'corpus-dd-checkins' });
+      const keep = () => { st.base = st.checkins.map(c => ({ time: c.time, label: c.label })); };
+      st.checkins.sort((a, b) => a.time.localeCompare(b.time)).forEach((ck, i) => {
+        const row = list.createDiv({ cls: 'corpus-dd-alarm' });
+        const t = row.createEl('input', { type: 'time' }); t.value = ck.time;
+        t.onchange = async () => { if (hmMin(t.value) != null) { ck.time = t.value; ck.fired = hmMin(t.value) <= hmMin(hhmm()); ck.set = false; keep(); await plugin.saveSettings(); } };
+        const l = row.createEl('input', { type: 'text', attr: { placeholder: 'what to check' } }); l.value = ck.label === 'Check-in' ? '' : ck.label;
+        l.oninput = () => { ck.label = l.value.trim() || 'Check-in'; keep(); plugin.saveTouchesSoon(); };
+        if (IS_ANDROID) row.createEl('a', { cls: 'corpus-yellow-a', text: ck.set ? 'alarm set ✓' : 'set alarm' }).onclick = async () => { window.open(alarmIntent(ck.time, ck.label), '_system'); ck.set = true; await plugin.saveSettings(); this.render(); };
+        row.createEl('a', { cls: 'corpus-grey-link', text: '×' }).onclick = async () => { st.checkins.splice(i, 1); keep(); await plugin.saveSettings(); this.render(); };
+      });
+      const r2 = q2.createDiv({ cls: 'corpus-tm-row' });
+      r2.createEl('button', { cls: 'corpus-btn', text: '+ Check-in' }).onclick = async () => {
+        const last = st.checkins.length ? hmMin(st.checkins[st.checkins.length - 1].time) : 8 * 60;
+        const n = Math.min(23 * 60, last + 120); st.checkins.push({ time: `${pad(Math.floor(n / 60))}:${pad(n % 60)}`, label: 'Check-in' }); keep(); await plugin.saveSettings(); this.render();
+      };
+      r2.createEl('button', { cls: 'corpus-btn', text: 'Set alarms on the phone' }).onclick = () => new AlarmsModal(this.app, plugin, st.checkins).open();
+
+      // send and save
+      const acts = el.createDiv({ cls: 'corpus-tm-acts' });
+      const go = acts.createEl('button', { cls: 'corpus-btn corpus-btn-start', text: 'Plan the day in Claude' });
+      const save = acts.createEl('button', { cls: 'corpus-btn', text: 'Save Claude\'s answer as today\'s plan' });
+      const msg = el.createDiv({ cls: 'corpus-tm-hint corpus-tm-msg' });
+      go.onclick = async () => {
+        try { msg.setText(`${await plugin.toClaude(await plugin.daydeskPrompt())} Send it, copy Claude's whole answer, then press Save.`); }
+        catch (e) { plugin.log('daydesk prompt failed: ' + (e && e.stack || e)); msg.setText('Could not make the prompt: ' + (e && e.message || e)); }
+      };
+      save.onclick = async () => {
+        try { const f = await plugin.saveDaydesk(await navigator.clipboard.readText()); if (f) { await this.render(); new AlarmsModal(this.app, plugin, plugin.daydeskState().checkins).open(); } }
+        catch (e) { msg.setText('Not saved: ' + (e && e.message || e)); }
+      };
+
+      // today's saved plan: its blocks, each with a timer
+      const planFile = plugin.daydeskFile(today);
+      if (planFile) {
+        const plan = parseDayPlan(await this.app.vault.cachedRead(planFile));
+        const q3 = el.createDiv({ cls: 'corpus-tm-load' });
+        const h = q3.createDiv({ cls: 'corpus-tm-label' }); h.appendText('Today\'s plan  ');
+        h.createEl('a', { cls: 'corpus-yellow-a', text: 'open' }).onclick = () => plugin.openFile(planFile, null, 'tab');
+        const nowMin = hmMin(hhmm());
+        for (const b of plan.blocks) {
+          const r = q3.createDiv({ cls: 'corpus-tm-day corpus-dd-block' + (b.done ? ' corpus-dim' : '') + (hmMin(b.start) <= nowMin && nowMin < hmMin(b.end) ? ' corpus-tm-on' : '') });
+          r.createSpan({ cls: 'corpus-tm-d', text: `${b.start}–${b.end}` });
+          r.createSpan({ text: b.text });
+          if (b.min > 0 && !b.done) r.createEl('a', { cls: 'corpus-yellow-a', text: `▶ ${b.min} min` }).onclick = async () => { await plugin.timerStart(b.min); await plugin.openView(VIEW_TIMER); };
+        }
+        if (!plan.blocks.length) q3.createDiv({ cls: 'corpus-tm-hint', text: 'No timed blocks found in the plan.' });
+      }
+    } catch (e) { this.plugin.log('daydesk failed: ' + (e && e.stack || e)); el.createDiv({ cls: 'corpus-note', text: 'The Daydesk hit an error: ' + (e && e.message || e) }); }
+  }
+}
+
 // ================================================================ the Massline tab: massline.html itself
 /** What to do when the Massline file or its page is missing: find it, or start one. */
 function masslineMissing(plugin, host, which, path) {
@@ -2629,6 +2795,7 @@ class NaSettingTab extends PluginSettingTab {
     field('errorListFile', 'Error list file');
     field('tomorrowFolder', 'Tomorrow folder', 'Where the Tomorrow page saves each day\'s plan, named by its date.');
     field('tomorrowProfile', 'Tomorrow profile', 'The note about your attention, starting and anxiety that goes into the Tomorrow prompt.');
+    field('daydeskFolder', 'Daydesk folder', 'Where the Daydesk saves each day\'s plan from Claude, named by its date.');
     field('backupTarget', 'Backup folder', 'The backup button keeps a copy of the whole vault here, carrying renames and moves over as renames and moves.');
     field('backupLogFolder', 'Backup log folder', 'The running log of renames and moves; each backup adds what it did and starts a new log.');
     new Setting(el).setName('Open the desk on start').addToggle(t => t.setValue(p.settings.openDeskOnStart).onChange(async v => { p.settings.openDeskOnStart = v; await p.saveSettings(); }));
@@ -2938,6 +3105,8 @@ module.exports = class Core extends Plugin {
     this.registerView(VIEW_AREA, leaf => new AreaDeskView(leaf, this));
     this.registerView(VIEW_NAV, leaf => new NavView(leaf, this));
     this.registerView(VIEW_TOMORROW, leaf => new TomorrowView(leaf, this));
+    this.registerView(VIEW_DAYDESK, leaf => new DaydeskView(leaf, this));
+    this.registerInterval(window.setInterval(() => this.daydeskTick(), 20000));
     this.registerView(VIEW_PROJECT, leaf => new ProjectDeskView(leaf, this));
     this.registerMarkdownCodeBlockProcessor(PROJECT_BLOCK, (src, el, ctx) => this.projectButtons(el, ctx.sourcePath));
     this.addSettingTab(new NaSettingTab(this.app, this));
@@ -3136,6 +3305,7 @@ module.exports = class Core extends Plugin {
     C('read', 'Read: choose what to read', () => this.openStart('read'));
     C('open-massline', 'Open the Massline', () => this.openMassline(true));
     C('tomorrow', 'Tomorrow: plan going to bed, getting up and the day', () => this.openTomorrow());
+    C('daydesk', 'Daydesk: today, the next few days, and a plan with check-ins', () => this.openDaydesk());
     C('update-states', 'Rewrite every piece\'s state of the article now', async () => { for (const n of this.pieces.all()) await this.updateState(n); new Notice('Updated'); });
     C('piece-panel', 'Show the piece panel', () => this.showPanel(true));
     C('toggle-brief', 'Show or hide the brief in the piece panel', () => this.toggleBrief());
@@ -4523,6 +4693,132 @@ module.exports = class Core extends Plugin {
     await this.openFile(f, null, 'tab');
     new Notice('Plan saved: ' + f.basename);
     return f;
+  }
+
+  // ------------------------------------------------------------ daydesk
+  async openDaydesk() {
+    const leaf = await this.openView(VIEW_DAYDESK);
+    this.app.workspace.setActiveLeaf(leaf, { focus: true });
+    if (leaf.view instanceof DaydeskView) await leaf.view.render();
+  }
+  /** Today's to-do list and check-ins, kept in settings; a new day starts with the same check-in times, unset and unfired. */
+  daydeskState() {
+    const S = this.settings, today = day();
+    let st = S.daydesk;
+    if (!st || typeof st !== 'object') st = S.daydesk = { day: today, todo: '', checkins: DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' })) };
+    if (!Array.isArray(st.checkins)) st.checkins = [];
+    if (st.day !== today) { st.day = today; st.todo = ''; st.checkins = (st.base || DAYDESK_CHECKINS.map(time => ({ time, label: 'Check-in' }))).map(c => ({ time: c.time, label: c.label })); }
+    if (typeof st.todo !== 'string') st.todo = '';
+    return st;
+  }
+  /** The newest Daydesk plan saved for a day. */
+  daydeskFile(iso) {
+    const dir = normalizePath(this.settings.daydeskFolder);
+    let found = null;
+    for (let i = 1; i < 50; i++) {
+      const f = this.app.vault.getAbstractFileByPath(normalizePath(`${dir}/${iso}${i === 1 ? '' : ' ' + i}.md`));
+      if (f instanceof TFile) found = f; else if (i > 1) break;
+    }
+    return found;
+  }
+  /** Today and the next few days by day, the next deadlines after them, and what is overdue. */
+  async daydeskAhead() {
+    const all = (await this.calendarItems()).filter(x => x.kind !== 'session');
+    const today = day(), end = day(addDays(todayDate(), DAYDESK_DAYS - 1));
+    const rank = { deadline: 0, application: 1, cadre: 2, task: 3 };
+    const tasks = (await this.massline.load()) || [];
+    const timed = tasks.filter(t => !t.done && t.time && t.due >= today && t.due <= end);
+    const items = all.filter(x => x.date >= today && x.date <= end).map(x => {
+      const t = timed.find(t => t.due === x.date && x.short && unlink(t.text).includes(x.short));
+      return t ? { ...x, time: t.time } : x;
+    }).sort((a, b) => a.date.localeCompare(b.date) || (a.time || '99:99').localeCompare(b.time || '99:99') || (rank[a.kind] || 9) - (rank[b.kind] || 9));
+    const days = new Map();
+    for (const x of items) { if (!days.has(x.date)) days.set(x.date, []); days.get(x.date).push(x); }
+    const later = all.filter(x => x.date > end && (x.kind === 'deadline' || x.kind === 'application') && daysUntil(x.date) <= 21).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 4);
+    const overdue = all.filter(x => x.date < today && (x.kind === 'cadre' || x.kind === 'task')).sort((a, b) => a.date.localeCompare(b.date));
+    return { days: [...days], later, overdue, items };
+  }
+  /** The items in a to-do note or pasted text: open checkboxes, list lines, or plain lines. Done items are left out. */
+  todoLines(text) {
+    const body = String(text).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+    const lines = body.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const listy = lines.filter(l => /^([-*+]|\d+[.)])\s+/.test(l));
+    return (listy.length ? listy : lines.filter(l => !/^#/.test(l)))
+      .filter(l => !/^[-*+]\s*\[[xX]\]/.test(l))
+      .map(l => l.replace(/^([-*+]|\d+[.)])\s+(\[.\]\s*)?/, '').trim()).filter(Boolean);
+  }
+  async daydeskPrompt() {
+    const st = this.daydeskState(), today = day(), now = hhmm();
+    const ahead = await this.daydeskAhead();
+    const kindTag = { deadline: 'deadline', application: 'application', cadre: 'cadre', task: 'to do' };
+    const tasks = (await this.massline.load()) || [];
+    const cadre = tasks.filter(t => t.cadre && !t.done).sort(byDate).map(t => `- ${unlink(t.text)}${t.due ? ` (due ${t.due})` : ''}`);
+    const todo = this.todoLines(st.todo);
+    const lastNight = this.tomorrowFile(today);
+    const lastNightText = lastNight ? (await this.app.vault.cachedRead(lastNight)).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim() : '';
+    let profile = '';
+    try { profile = await this.tomorrowProfileText(); } catch (_) {}
+    const t = this.timerState();
+    const timer = t.end ? `A ${Math.round(t.total / 60000)}-minute timer is running, with ${Math.ceil((t.end - Date.now()) / 60000)} minutes left.` : '';
+    return [
+      `Plan my day, ${longDay(today)}. It is now ${now}.`, '',
+      'Make a plan from now to bedtime, scheduled to the minute, with work blocks I can run on a timer and check-ins where I stop, look at the plan and adjust it. I set each check-in as an alarm on my phone, so choose them carefully: at the turns of the day, before anything I can\'t miss, and often enough that I can\'t drift for hours. Keep my check-in times unless there is a reason to move them, and say the reason.',
+      ...(profile ? ['', '## How I work and what gets in the way', '', profile] : []),
+      '', '## Today and the next few days',
+      ...(ahead.days.length ? ahead.days.map(([d, list]) => `- ${d === today ? 'Today' : shortDay(d)}: ${list.map(x => `${x.time ? x.time + ' ' : ''}[${kindTag[x.kind] || x.kind}] ${String(x.label || x.short).replace(/^cadre: /, '')}`).join('; ')}`) : ['- Nothing dated.']),
+      ...(ahead.later.length ? ['', 'Deadlines after that:', ...ahead.later.map(x => `- ${x.date} (in ${daysUntil(x.date)} days): ${x.label || x.short}`)] : []),
+      ...(ahead.overdue.length ? ['', '## Overdue', ...ahead.overdue.map(x => `- ${x.label || x.short} (was due ${x.date})`)] : []),
+      '', '## My to-do list for today', ...(todo.length ? todo.map(x => '- ' + x) : ['- (nothing listed: plan from the deadlines and the cadre)']),
+      ...(cadre.length ? ['', '## My cadre (the only things I let myself work on)', ...cadre] : []),
+      ...(lastNightText ? ['', '## The plan I made last night for today', lastNightText] : []),
+      ...(timer ? ['', timer] : []),
+      '', '## My check-in times', ...(st.checkins.length ? st.checkins.map(c => `- ${c.time} ${c.label}`) : ['- none yet: propose them']),
+      '', '## What to send back',
+      'If something on the list can\'t fit today, say so in one line at the top and say when it should go instead. Put the work that the nearest deadline needs first.',
+      'Each work block: a start and end to the minute, what counts as finished, the first physical action, and a timer length (⏱ minutes) when the block should be run on a timer; break long work into timer-sized pieces with short breaks.',
+      'Each check-in: a time and the one question to ask myself then.',
+      '', 'Reply with the file only: no code fences, no comments before or after. Use exactly this form:', '',
+      '---', 'type: daydesk', `date: ${today}`, `created: ${today} ${now}`, '---', '',
+      `# ${longDay(today)}`, '',
+      '## Check-ins', '- ⏰ `HH:MM` the question to ask myself', '',
+      '## Plan', '- [ ] `HH:MM–HH:MM` the block: what counts as finished · the first action ⏱ 25', '',
+      '## Not today', '- item: when instead',
+    ].join('\n');
+  }
+  async saveDaydesk(text) {
+    const t = String(text || '').trim().replace(/^```[a-z]*\s*\n/i, '').replace(/\n```\s*$/, '').trim();
+    if (!/^---\r?\n[\s\S]*?\btype:\s*daydesk\b[\s\S]*?\r?\n---/.test(t)) throw new Error('the clipboard does not hold a day plan (it should start with --- and type: daydesk). Copy Claude\'s whole answer and press Save again.');
+    const iso = ((/^date:\s*"?(\d{4}-\d{2}-\d{2})/m.exec(t) || [])[1]) || day();
+    const dir = normalizePath(this.settings.daydeskFolder);
+    await this.pieces.ensureFolder(dir);
+    let path = normalizePath(`${dir}/${iso}.md`);
+    for (let i = 2; this.app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${dir}/${iso} ${i}.md`);
+    const f = await this.app.vault.create(path, t + '\n');
+    const plan = parseDayPlan(t);
+    if (iso === day() && plan.checkins.length) {
+      const st = this.daydeskState(), nowMin = hmMin(hhmm());
+      st.checkins = plan.checkins.map(c => ({ ...c, fired: hmMin(c.time) <= nowMin }));
+      await this.saveSettings();
+    }
+    new Notice(`Plan saved: ${f.basename}${plan.checkins.length ? ` · ${plan.checkins.length} check-ins` : ''}`);
+    return f;
+  }
+  /** While Obsidian is open: a notice at each check-in time, once. */
+  daydeskTick() {
+    const st = this.settings.daydesk;
+    if (!st || st.day !== day() || !Array.isArray(st.checkins)) return;
+    const nowMin = hmMin(hhmm());
+    let changed = false;
+    for (const c of st.checkins) {
+      const m = hmMin(c.time);
+      if (c.fired || m == null || nowMin < m) continue;
+      c.fired = true; changed = true;
+      if (nowMin - m <= 10) {
+        const n = new Notice(`⏰ ${c.time} check-in: ${c.label}`, 0);
+        n.noticeEl.onclick = () => { n.hide(); this.openDaydesk(); };
+      }
+    }
+    if (changed) this.saveSettings();
   }
 
   // ------------------------------------------------------------ start pages
