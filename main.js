@@ -2014,22 +2014,47 @@ class NavView extends ItemView {
     const plugin = this.plugin, P = plugin.pieces, c = this.contentEl;
     c.empty();
     const item = (el, text, fn, cls = '') => { const a = el.createDiv({ cls: 'corpus-nav-item ' + cls, text }); a.onclick = fn; return a; };
+    const all = plugin.projects(), live = all.filter(p => p.status !== 'done'), placed = new Set();
+    /** A desk in the panel, with the projects that sit on it nested under it. */
+    const desk = (text, fn, cls, id) => {
+      const a = item(c, text, fn, cls);
+      const deep = cls.includes('corpus-nav-sub') ? ' corpus-nav-proj2' : '';
+      for (const p of live.filter(p => p.desk === id).sort((x, y) => (x.deadline || '9999').localeCompare(y.deadline || '9999') || x.title.localeCompare(y.title))) {
+        placed.add(p);
+        const e = item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-proj' + deep);
+        if (p.deadline) e.title = 'Deadline ' + p.deadline;
+      }
+      return a;
+    };
     item(c, 'Desk', () => plugin.openDesk(), 'corpus-nav-main');
     item(c, 'Massline', () => plugin.openMassline(true), 'corpus-nav-main');
     c.createDiv({ cls: 'corpus-nav-h', text: 'Desks' });
-    item(c, 'Sources', () => plugin.openAreaDesk('sources'), 'corpus-nav-main');
-    item(c, 'Research', () => plugin.openAreaDesk('research'), 'corpus-nav-main');
+    desk('Sources', () => plugin.openAreaDesk('sources'), 'corpus-nav-main', 'sources');
+    desk('Research', () => plugin.openAreaDesk('research'), 'corpus-nav-main', 'research');
     const r = this.app.vault.getAbstractFileByPath(normalizePath(plugin.settings.researchFolder));
-    for (const f of (r && r.children || []).filter(x => x.children && !x.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) item(c, f.name, () => plugin.openAreaDesk('research:' + f.name), 'corpus-nav-sub');
+    for (const f of (r && r.children || []).filter(x => x.children && !x.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) desk(f.name, () => plugin.openAreaDesk('research:' + f.name), 'corpus-nav-sub', 'research:' + f.name);
     item(c, 'Writing', async () => plugin.openFile(await plugin.metaDesk(), null, 'tab'), 'corpus-nav-main');
-    for (const n of P.all()) item(c, plainName(n), () => plugin.openSubdesk(n), 'corpus-nav-sub' + (P.meta(n).status === 'dormant' ? ' corpus-dim' : ''));
-    item(c, 'Applications', () => plugin.openAreaDesk('applications'), 'corpus-nav-main');
-    item(c, 'Action', () => plugin.openAreaDesk('action'), 'corpus-nav-main');
-    const ps = plugin.projects().filter(p => p.status !== 'done');
-    c.createDiv({ cls: 'corpus-nav-h', text: 'Projects' });
-    for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-sub');
+    for (const n of P.all()) desk(plainName(n), () => plugin.openSubdesk(n), 'corpus-nav-sub' + (P.meta(n).status === 'dormant' ? ' corpus-dim' : ''), 'piece:' + n);
+    desk('Applications', () => plugin.openAreaDesk('applications'), 'corpus-nav-main', 'applications');
+    desk('Action', () => plugin.openAreaDesk('action'), 'corpus-nav-main', 'action');
+    // projects on no desk (or on one that is gone) still need a place
+    const loose = live.filter(p => !placed.has(p));
+    if (loose.length) {
+      c.createDiv({ cls: 'corpus-nav-h', text: 'On no desk' });
+      for (const p of loose) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-proj');
+    }
     item(c, '+ new project', () => new NewProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
     item(c, '+ import a folder', () => new ImportProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
+    // finished projects: "mark done" on a project desk retires it here ("reopen" brings it back)
+    const retired = all.filter(p => p.status === 'done').sort((a, b) => b.file.stat.mtime - a.file.stat.mtime);
+    if (retired.length) {
+      const h = c.createDiv({ cls: 'corpus-nav-h corpus-click', text: `Retired desks · ${retired.length} ${this.showRetired ? '▾' : '▸'}` });
+      h.onclick = () => { this.showRetired = !this.showRetired; this.render(); };
+      if (this.showRetired) for (const p of retired) {
+        const e = item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-proj corpus-nav-retired');
+        e.title = (p.desk ? 'Was on ' + plugin.deskName(p.desk) + ' · ' : '') + 'done';
+      }
+    }
   }
 }
 
