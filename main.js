@@ -37,7 +37,7 @@ const VIEW_TOMORROW = 'corpus-tomorrow';
 const VIEW_PROJECT = 'corpus-project-desk';
 const VIEW_DAYDESK = 'corpus-daydesk';
 const DAYDESK_DAYS = 4;
-const AREA_NAMES = { sources: 'Sources', research: 'Research', applications: 'Applications' };
+const AREA_NAMES = { sources: 'Sources', research: 'Research', applications: 'Applications', action: 'Action' };
 const STATE_START = '<!-- state of the article: rewritten by CORE from the piece\'s folders; write your own notes outside these markers -->';
 const STATE_END = '<!-- /state of the article -->';
 const PIECE_FILE = '_Desk.md';
@@ -74,6 +74,7 @@ const DEFAULT_SETTINGS = {
   textFolder: '0_Sources/0_0 RAWTEXT/_TEXT',
   researchFolder: '2_Research',
   applicationsFolder: '3_Applications',
+  actionFolder: '4_Action',
   projectsFolder: '_Dome/_Projects',
   sourcesFolder: '0_Sources',
   annotationsFolder: 'Annotations',
@@ -1492,6 +1493,87 @@ class AreaDeskView extends ItemView {
     if (!files.length) el.createDiv({ cls: 'corpus-note', text: 'Nothing yet.' });
     for (const f of files) this.noteEntry(el, f, f.parent.path.slice(pre.length));
   }
+  /** Change one task line in a file (a project page or the Action page), checking it is still the task the desk showed. */
+  async taskEdit(file, t, fn) {
+    await this.app.vault.process(file, x => {
+      const L = x.replace(/\r\n/g, '\n').split('\n'), now = projectTasks(L[t.line] || '')[0];
+      if (!now || now.text !== t.text) { new Notice('The page changed under the desk; try again.'); return x; }
+      L[t.line] = fn(L[t.line]); return L.join('\n');
+    });
+    await this.plugin.loadProjects();
+    this.render();
+  }
+  taskRow(el, file, t, project) {
+    const plugin = this.plugin, late = t.due && !t.done && t.due < day();
+    const r = el.createDiv({ cls: 'corpus-next-row corpus-task-row' + (t.done ? ' corpus-done' : '') });
+    const cb = r.createEl('input', { type: 'checkbox' }); cb.checked = t.done;
+    cb.onchange = () => this.taskEdit(file, t, l => l.replace(/\[( |x|X)\]/, cb.checked ? '[x]' : '[ ]'));
+    const sp = r.createSpan({ cls: 'corpus-task-text' }); plugin.linkText(sp, t.text);
+    if (project) { const b = r.createEl('a', { cls: 'corpus-grey-link corpus-action-proj', text: project.title }); b.onclick = () => plugin.openProject(project.file); }
+    const di = r.createEl('input', { type: 'date', cls: 'corpus-task-date' + (late ? ' corpus-over' : '') }); di.value = t.due || '';
+    di.title = late ? 'Overdue: change the date' : 'Change the date';
+    di.onchange = () => this.taskEdit(file, t, l => taskLineWithDate(l, di.value));
+  }
+  /** The Action desk: everything outside the writing. Projects on it, a to-do list kept on its own page, their dates on a calendar. */
+  async actionDesk(head, left, right) {
+    const plugin = this.plugin, S = plugin.settings, page = await plugin.actionPage();
+    const text = (await this.app.vault.read(page)).replace(/\r\n/g, '\n');
+    const todos = projectTaskLines(text, 'To do'), byDue = (a, b) => (a.due || '9999').localeCompare(b.due || '9999');
+    const open = todos.filter(t => !t.done).sort(byDue), done = todos.filter(t => t.done);
+    const projects = plugin.projects().filter(p => p.desk === 'action' && p.status !== 'done');
+    const ptasks = projects.flatMap(p => projectTaskLines(plugin.projectText(p.file)).filter(t => !t.done).map(t => ({ t, p }))).sort((a, b) => byDue(a.t, b.t));
+    yellowLinks(head, [['edit page', () => plugin.openFile(page, null, 'tab')], ['new project', () => new NewProjectModal(this.app, plugin, 'action').open()]]);
+
+    left.createDiv({ cls: 'corpus-col-h', text: `To do · ${open.length}` });
+    const add = left.createDiv({ cls: 'corpus-action-add' });
+    const inp = add.createEl('input', { type: 'text', attr: { placeholder: 'Something to do… Enter adds it (paste a list: one per line)' } });
+    const dt = add.createEl('input', { type: 'date', cls: 'corpus-task-date' }); dt.title = 'Optional: the day it is due';
+    const put = async lines => {
+      lines = lines.map(l => l.replace(/^\s*(?:[-*]\s+)?(?:\[[ xX]\]\s+)?/, '').trim()).filter(Boolean);
+      if (!lines.length) return;
+      await this.app.vault.process(page, s => lines.reduce((x, l) => mdAppendLine(x, 'To do', '- [ ] ' + (dt.value ? '`' + dt.value + '` ' : '') + l), s.replace(/\r\n/g, '\n')));
+      this.render();
+    };
+    inp.onkeydown = e => { if (e.key === 'Enter' && inp.value.trim()) put([inp.value]); };
+    inp.onpaste = e => { const t = e.clipboardData && e.clipboardData.getData('text'); if (t && t.includes('\n')) { e.preventDefault(); put(t.split('\n')); } };
+    if (!open.length) left.createDiv({ cls: 'corpus-note', text: 'Nothing to do. Add something above.' });
+    let last = null;
+    for (const t of open) {
+      const g = !t.due ? 'Any time' : t.due < day() ? 'Overdue' : dayLabel(t.due);
+      if (g !== last) { left.createDiv({ cls: 'corpus-sub-h', text: g }); last = g; }
+      this.taskRow(left, page, t);
+    }
+    if (done.length) {
+      const f = left.createDiv({ cls: 'corpus-col-foot' });
+      f.appendText(`${done.length} done · `);
+      const clr = f.createEl('a', { cls: 'corpus-grey-link', text: 'move to Done' });
+      clr.title = 'Move the ticked to-dos to the Done section of the page';
+      clr.onclick = async () => {
+        await this.app.vault.process(page, s => {
+          s = s.replace(/\r\n/g, '\n');
+          const L = s.split('\n'), ts = projectTaskLines(s, 'To do').filter(t => t.done), moved = ts.map(t => L[t.line]);
+          for (const t of ts.slice().reverse()) L.splice(t.line, 1);
+          return moved.reduce((x, l) => mdAppendLine(x, 'Done', l.replace(/\]\s+/, `] ${day()} · `).replace(/^(\s*[-*]\s+\[[xX]\]\s+)(\d{4}-\d{2}-\d{2}) · `(\d{4}-\d{2}-\d{2})`\s*/, '$1$2 · ')), L.join('\n'));
+        });
+        this.render();
+      };
+    }
+    if (ptasks.length) {
+      left.createDiv({ cls: 'corpus-col-h', text: `From the projects · ${ptasks.length}` });
+      for (const { t, p } of ptasks) this.taskRow(left, p.file, t, p);
+    }
+
+    const items = [
+      ...open.filter(t => t.due).map(t => ({ date: t.due, kind: 'task', short: unlink(t.text), label: unlink(t.text), open: () => plugin.openFile(page, null, 'tab') })),
+      ...projects.filter(p => p.deadline).map(p => ({ date: p.deadline, kind: 'deadline', short: `${p.title} (project)`, label: `Project: ${p.title}`, open: () => plugin.openProject(p.file) })),
+      ...ptasks.filter(x => x.t.due).map(({ t, p }) => ({ date: t.due, kind: 'task', short: unlink(t.text), label: `${p.title}: ${unlink(t.text)}`, open: () => plugin.openProject(p.file) })),
+    ];
+    await bigCalendar(this, right, { items, prefix: S.actionFolder });
+    right.createDiv({ cls: 'corpus-sub-h', text: 'Recently changed' });
+    this.recent(right, S.actionFolder, 12, f => f.path === page.path);
+    right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
+    this.folderButtons(right, S.actionFolder);
+  }
   async build(seq) {
     const plugin = this.plugin, S = plugin.settings, v = this.app.vault, P = plugin.pieces;
     const head = createDiv(), left = createDiv(), right = createDiv();
@@ -1501,7 +1583,7 @@ class AreaDeskView extends ItemView {
     head.createDiv({ cls: 'corpus-sub-title', text: plugin.deskName(this.area) });
 
     const deskId = kind === 'research' ? (arg ? 'research:' + arg : 'research') : kind;
-    if (['sources', 'research', 'applications'].includes(kind)) projectsSection(this, left, deskId);
+    if (['sources', 'research', 'applications', 'action'].includes(kind)) projectsSection(this, left, deskId);
     if (kind === 'sources') {
       startButtons(this, head, ['next'], { kind: 'sources' });
       const fixes = plugin.sourceFixes();
@@ -1581,6 +1663,8 @@ class AreaDeskView extends ItemView {
       await bigCalendar(this, right, { items, prefix: S.applicationsFolder });
       right.createDiv({ cls: 'corpus-sub-h', text: 'Folders' });
       this.folderButtons(right, S.applicationsFolder);
+    } else if (kind === 'action') {
+      await this.actionDesk(head, left, right);
     }
     if (seq !== this.renderSeq) return;
     this.headEl.empty(); this.headEl.appendChild(head);
@@ -1676,8 +1760,8 @@ function mdBullets(text, name) {
   return out;
 }
 /** A project's tasks with their line indexes (the Tasks section, else the whole page). */
-function projectTaskLines(text) {
-  const L = String(text).split('\n'), s = mdSection(L, 'Tasks'), out = [];
+function projectTaskLines(text, name = 'Tasks') {
+  const L = String(text).split('\n'), s = mdSection(L, name), out = [];
   for (let i = s ? s.from + 1 : 0; i < (s ? s.to : L.length); i++) { const t = projectTasks(L[i])[0]; if (t) out.push({ ...t, line: i }); }
   return out;
 }
@@ -1940,6 +2024,7 @@ class NavView extends ItemView {
     item(c, 'Writing', async () => plugin.openFile(await plugin.metaDesk(), null, 'tab'), 'corpus-nav-main');
     for (const n of P.all()) item(c, plainName(n), () => plugin.openSubdesk(n), 'corpus-nav-sub' + (P.meta(n).status === 'dormant' ? ' corpus-dim' : ''));
     item(c, 'Applications', () => plugin.openAreaDesk('applications'), 'corpus-nav-main');
+    item(c, 'Action', () => plugin.openAreaDesk('action'), 'corpus-nav-main');
     const ps = plugin.projects().filter(p => p.status !== 'done');
     c.createDiv({ cls: 'corpus-nav-h', text: 'Projects' });
     for (const p of ps) item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-sub');
@@ -3181,6 +3266,7 @@ class NaSettingTab extends PluginSettingTab {
     field('textFolder', 'Named PDFs folder', 'Where New sources puts renamed PDFs; Ingest a folder puts here the PDFs that come with their source note.');
     field('researchFolder', 'Research folder', 'Shown on the Research desk.');
     field('applicationsFolder', 'Applications folder', 'Notes in its Current folder go on the Massline once, by institution and deadline.');
+    field('actionFolder', 'Action folder', 'Everything outside the writing. The Action desk keeps its to-do list in _ActionDesk/_ActionDesk.md here.');
     field('sourcesFolder', 'Sources folder', 'Fieldwork, documents and incoming PDFs.');
     field('annotationsFolder', 'Annotations folder', 'Not used since annotations live in the source notes.');
     field('inboxFolder', 'Inbox folder');
@@ -3973,7 +4059,7 @@ module.exports = class Core extends Plugin {
     this.app.workspace.setActiveLeaf(leaf, { focus: true });
     if (leaf.view && leaf.view.contentEl) leaf.view.contentEl.focus();
   }
-  // ------------------------------------------------------------ desks by id: "piece:<folder>", "sources", "research", "research:<folder>", "applications", "article:<folder>"
+  // ------------------------------------------------------------ desks by id: "piece:<folder>", "sources", "research", "research:<folder>", "applications", "action", "article:<folder>"
   deskName(id) {
     const [k, a] = String(id).split(':');
     if (k === 'piece') return plainName(a);
@@ -3987,7 +4073,7 @@ module.exports = class Core extends Plugin {
     out.push({ label: 'Sources', desk: 'sources' }, { label: 'Research', desk: 'research' });
     const r = this.app.vault.getAbstractFileByPath(normalizePath(this.settings.researchFolder));
     for (const c of (r && r.children || []).filter(c => c.children && !c.name.startsWith('_'))) out.push({ label: `Research · ${c.name}`, desk: 'research:' + c.name });
-    out.push({ label: 'Applications', desk: 'applications' });
+    out.push({ label: 'Applications', desk: 'applications' }, { label: 'Action', desk: 'action' });
     return out;
   }
   /** Remember where a Massline entry leads (kept in corpus.o's data, so the Massline text stays as you wrote it). */
@@ -4617,6 +4703,7 @@ module.exports = class Core extends Plugin {
     if (k === 'sources') p = S.sourceTray;
     else if (k === 'research') p = `${S.researchFolder}/_ResearchDesk`;
     else if (k === 'applications') p = `${S.applicationsFolder}/_ApplicationDesk`;
+    else if (k === 'action') p = `${S.actionFolder}/_ActionDesk`;
     else p = S.projectsFolder;
     await this.pieces.ensureFolder(normalizePath(p));
     return normalizePath(p);
@@ -4681,6 +4768,12 @@ module.exports = class Core extends Plugin {
       const open = this.applications().filter(x => !x.finished && x.deadline).sort((x, y) => x.deadline.localeCompare(y.deadline));
       L.push('Desk: Applications, academic job and fellowship applications.', 'Open applications:', ...open.map(x => `- ${x.deadline} ${x.institution}: ${x.position}${x.status ? ' (' + x.status + ')' : ''}`),
         'Kinds of task that fit: tailoring a cover letter, research or teaching statements, writing samples, asking for references, submitting.');
+    } else if (k === 'action') {
+      const f = this.app.vault.getAbstractFileByPath(this.actionPagePath());
+      const open = f instanceof TFile ? projectTaskLines(await v.cachedRead(f), 'To do').filter(t => !t.done) : [];
+      L.push('Desk: Action, everything I do and organise outside the writing: activities, errands, admin, and projects that are not articles.',
+        ...(open.length ? ['Its to-do list:', ...open.map(t => `- ${t.due ? t.due + ' ' : ''}${unlink(t.text)}`)] : ['Its to-do list is empty.']),
+        'Kinds of task that fit: concrete, practical steps: contacting someone, booking, buying, preparing, filling in forms, going somewhere, following up.');
     }
     return L;
   }
@@ -4733,7 +4826,15 @@ module.exports = class Core extends Plugin {
     return leaf;
   }
 
-  /** Open the Sources, Research or Applications desk, reusing its tab. */
+  /** The Action desk's page: its to-do list lives in the "To do" section. */
+  actionPagePath() { return normalizePath(`${this.settings.actionFolder}/_ActionDesk/_ActionDesk.md`); }
+  async actionPage() {
+    const p = this.actionPagePath(), f = this.app.vault.getAbstractFileByPath(p);
+    if (f instanceof TFile) return f;
+    await this.pieces.ensureFolder(p.slice(0, p.lastIndexOf('/')));
+    return this.app.vault.create(p, ['# Action', '', 'Everything outside the writing. The Action desk shows the To do list below; a date in backticks puts a to-do on the calendars: `- [ ] \`2026-12-20\` renew the visa`.', '', '## To do', '', ''].join('\n'));
+  }
+  /** Open the Sources, Research, Applications or Action desk, reusing its tab. */
   async openAreaDesk(area) {
     const ws = this.app.workspace;
     let leaf = ws.getLeavesOfType(VIEW_AREA).find(l => l.view && l.view.area === area);
@@ -5765,6 +5866,9 @@ module.exports = class Core extends Plugin {
       if (p.deadline) items.push({ date: p.deadline, kind: 'deadline', piece: p.desk.startsWith('piece:') ? p.desk.slice(6) : '', what: p.title, short: `${p.title} (project)`, label: `Project: ${p.title}`, open, project: p });
       for (const t of p.tasks.filter(t => t.due && !t.done)) items.push({ date: t.due, kind: 'task', short: t.text, label: `${p.title}: ${t.text}`, open, project: p });
     }
+    const af = this.app.vault.getAbstractFileByPath(this.actionPagePath());
+    if (af instanceof TFile) for (const t of projectTaskLines(await this.app.vault.cachedRead(af), 'To do').filter(t => t.due && !t.done))
+      items.push({ date: t.due, kind: 'task', short: unlink(t.text), label: `Action: ${unlink(t.text)}`, open: () => this.openAreaDesk('action') });
     const dl = items.slice();
     const mlTasks = (await this.massline.load()) || [];
     const mla = this.mlApi();

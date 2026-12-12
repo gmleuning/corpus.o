@@ -473,3 +473,9 @@ body.is-phone .corpus-dl-row input.corpus-dl-when { width: 100%; }
 .corpus-tel-g { margin-bottom: 6px; }
 .corpus-tel-gname { font-weight: 700; color: #111; }
 body.is-phone .corpus-dd-when { min-width: 0; }
+
+/* the Action desk: its to-do list */
+.corpus-action-add { display: flex; gap: 8px; align-items: center; margin: 4px 0 10px; }
+.corpus-aaa .corpus-action-add input[type=text] { flex: 1; border: 0; border-bottom: 1px solid #ddd; border-radius: 0; background: transparent; box-shadow: none; padding: 2px 0; color: #222; }
+.corpus-action-proj { flex: none; font-size: 12px; }
+.corpus-aaa input.corpus-task-date.corpus-over { color: var(--text-error); }
