@@ -479,3 +479,9 @@ body.is-phone .corpus-dd-when { min-width: 0; }
 .corpus-aaa .corpus-action-add input[type=text] { flex: 1; border: 0; border-bottom: 1px solid #ddd; border-radius: 0; background: transparent; box-shadow: none; padding: 2px 0; color: #222; }
 .corpus-action-proj { flex: none; font-size: 12px; }
 .corpus-aaa input.corpus-task-date.corpus-over { color: var(--text-error); }
+/* the Desks panel: projects nested under the desk they sit on; finished ones under Retired desks */
+.corpus-nav-proj { padding-left: 18px; color: var(--text-muted); font-size: 12px; }
+.corpus-nav-proj::before { content: '◦ '; color: var(--text-faint); }
+.corpus-nav-proj.corpus-nav-proj2 { padding-left: 30px; }
+.corpus-nav-retired { color: var(--text-faint); }
+.corpus-nav-h.corpus-click { cursor: pointer; }

@@ -2,7 +2,14 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.4. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.7.5. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.5
+
+The Desks panel on the left now nests each project under the desk it sits on (Sources, Research and each research folder, each piece under Writing, Applications, Action), so the Projects section at the bottom is gone.
+
+- Projects on no desk are listed under *On no desk*, with *+ new project* and *+ import a folder* below.
+- **Retired desks**: a project you *mark done* on its project desk leaves its desk and goes here, newest first. Click the heading to fold the list open or shut; *reopen* on the project desk puts it back under its desk.
 
 ## What changed in 0.7.4
 
