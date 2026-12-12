@@ -2,7 +2,16 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.3. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.7.4. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.4
+
+A new desk, **Action**: everything you do and organise outside the writing. Open it from *Action* in the Desks panel.
+
+- **To do**: type a to-do and press Enter (pick a date first to give it a day; paste a list and every line becomes a to-do). To-dos are grouped Overdue, by day, then Any time; tick them off, change a date in place. *Move to Done* files the ticked ones under Done with today's date. The list lives in `4_Action/_ActionDesk/_ActionDesk.md` (the folder is a new setting, *Action folder*), so you can also edit it as a note.
+- **Projects** can sit on the Action desk like on any other desk (*+ new project*, *+ import folder*, or *Sits on which desk: Action*). Their open tasks are listed under *From the projects*, tickable from here.
+- A **calendar** of the desk's dates, then the notes recently changed in the Action folder and its folders.
+- Dated to-dos also show on the Desk's calendar and the Daydesk's *Coming up*, and the project prompt knows the Action desk.
 
 ## What changed in 0.7.3
 
