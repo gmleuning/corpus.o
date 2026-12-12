@@ -1768,6 +1768,8 @@ function projectTaskLines(text, name = 'Tasks') {
   for (let i = s ? s.from + 1 : 0; i < (s ? s.to : L.length); i++) { const t = projectTasks(L[i])[0]; if (t) out.push({ ...t, line: i }); }
   return out;
 }
+/** The checkboxes in one section of a page; none when the section is missing. */
+function sectionTasks(text, name) { return mdSection(String(text).split('\n'), name) ? projectTaskLines(text, name) : []; }
 function taskLineWithDate(line, date) {
   const d = /`(\d{4}-\d{2}-\d{2})`|\b(\d{4}-\d{2}-\d{2})\b/;
   if (d.test(line)) return date ? line.replace(d, '`' + date + '`') : line.replace(d, '').replace(/\]\s{2,}/, '] ');
@@ -2057,16 +2059,31 @@ class NavView extends ItemView {
     }
     item(c, '+ new project', () => new NewProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
     item(c, '+ import a folder', () => new ImportProjectModal(this.app, plugin, '').open(), 'corpus-nav-sub corpus-dim');
-    // finished projects: "mark done" on a project desk retires it here ("reopen" brings it back)
+    // Retired desks: finished projects ("mark done" on a project desk; "reopen" brings one back) and done to-dos from the Action desk
     const retired = all.filter(p => p.status === 'done').sort((a, b) => b.file.stat.mtime - a.file.stat.mtime);
-    if (retired.length) {
-      const h = c.createDiv({ cls: 'corpus-nav-h corpus-click', text: `Retired desks · ${retired.length} ${this.showRetired ? '▾' : '▸'}` });
+    const ret = c.createDiv();
+    const af = this.app.vault.getAbstractFileByPath(plugin.actionPagePath());
+    (af instanceof TFile ? this.app.vault.cachedRead(af) : Promise.resolve('')).then(text => {
+      text = String(text).replace(/\r\n/g, '\n');
+      const clean = t => t.replace(/^[·\s]+/, '');
+      const todos = [...sectionTasks(text, 'To do').filter(t => t.done).map(t => ({ ...t, when: '' })), ...sectionTasks(text, 'Done').filter(t => t.done).map(t => ({ ...t, when: t.due }))]
+        .sort((a, b) => (b.when || '9999').localeCompare(a.when || '9999'));
+      ret.empty();
+      if (!retired.length && !todos.length) return;
+      const h = ret.createDiv({ cls: 'corpus-nav-h corpus-click', text: `Retired desks · ${retired.length + todos.length} ${this.showRetired ? '▾' : '▸'}` });
       h.onclick = () => { this.showRetired = !this.showRetired; this.render(); };
-      if (this.showRetired) for (const p of retired) {
-        const e = item(c, p.title, () => plugin.openProject(p.file), 'corpus-nav-proj corpus-nav-retired');
+      if (!this.showRetired) return;
+      for (const p of retired) {
+        const e = item(ret, p.title, () => plugin.openProject(p.file), 'corpus-nav-proj corpus-nav-retired');
         e.title = (p.desk ? 'Was on ' + plugin.deskName(p.desk) + ' · ' : '') + 'done';
       }
-    }
+      if (todos.length) ret.createDiv({ cls: 'corpus-nav-sub corpus-nav-retired-h', text: 'Done to-dos' });
+      for (const t of todos.slice(0, 60)) {
+        const e = item(ret, unlink(clean(t.text)), () => plugin.openAreaDesk('action'), 'corpus-nav-proj corpus-nav-retired corpus-nav-todo');
+        e.title = t.when ? 'Done ' + t.when : 'Ticked, still on the To do list';
+      }
+      if (todos.length > 60) ret.createDiv({ cls: 'corpus-nav-proj corpus-nav-retired', text: `and ${todos.length - 60} more on the Action page` });
+    });
   }
 }
 
@@ -3702,7 +3719,7 @@ module.exports = class Core extends Plugin {
     this.app.workspace.onLayoutReady(async () => {
       this.layoutReady = true;
       await this.loadProjects();
-      setTimeout(() => this.placeProjects(), 5000);   // 0.7.6: projects move from _Dome/_Projects into their desks
+      setTimeout(async () => { await this.placeProjects(); await this.fileSavedDrafts(); }, 5000);   // 0.7.6: projects move into their desks; 0.7.7: saved drafts into their projects
       setTimeout(() => this.migrateEntryLinks().catch(e => this.log('massline link move failed: ' + (e && e.stack || e))), 3000);
       this.showNav();
       this.sizes = new Map(this.app.vault.getFiles().map(f => [f.path, f.stat.size]));
@@ -4903,10 +4920,45 @@ module.exports = class Core extends Plugin {
     const f = await this.app.vault.create(path, t + '\n');
     const entry = ((/^massline:\s*"?(.*?)"?\s*$/m.exec(fmText) || [])[1] || '').trim();
     if (entry) await this.setEntryLink(entry, { type: 'project', path });
-    if (draft) await this.app.fileManager.processFrontMatter(draft, fm => { fm.project = `[[${f.basename}]]`; fm.status = 'saved'; });
     await new Promise(r => setTimeout(r, 300));   // let the metadata cache read the new file's properties
+    const dfm = draft ? (this.app.metadataCache.getFileCache(draft) || {}).frontmatter || {} : {};
+    if (dfm.desk && !((this.app.metadataCache.getFileCache(f) || {}).frontmatter || {}).desk) { await this.app.fileManager.processFrontMatter(f, x => { x.desk = dfm.desk; }); await new Promise(r => setTimeout(r, 300)); }
     await this.makeProjectDeskInner(f);
+    if (draft) await this.fileDraft(draft, f);
     return f;
+  }
+  /**
+   * Keep the draft a project started from: the buttons and the instruction line are cut, and it goes into the project's folder
+   * as "Starting notes", linked from the project page's Working files, so what you first wrote stays with the project.
+   */
+  async fileDraft(draft, f) {
+    try {
+      const folder = this.projectFolder(f);
+      if (!(draft instanceof TFile) || !folder) return null;
+      await this.app.vault.process(draft, t => t.replace(/\r\n/g, '\n').replace(/\n*```(?:corpus|core)-project[\s\S]*?```[ \t]*\n?/, '\n')
+        .replace(/^\*Say what this project is[^\n]*\n+/m, '').replace(/\n{3,}/g, '\n\n').replace(/\s*$/, '\n'));
+      await this.app.fileManager.processFrontMatter(draft, fm => { fm.type = 'project-start'; fm.project = `[[${f.basename}]]`; fm.status = 'saved'; });
+      let dest = normalizePath(`${folder.path}/Starting notes.md`);
+      for (let i = 2; this.app.vault.getAbstractFileByPath(dest); i++) dest = normalizePath(`${folder.path}/Starting notes ${i}.md`);
+      await this.app.fileManager.renameFile(draft, dest);
+      const link = this.app.fileManager.generateMarkdownLink(draft, f.path, '', 'Starting notes');
+      await this.app.vault.process(f, t => { t = t.replace(/\r\n/g, '\n'); return t.includes(link) ? t : mdAppendLine(t, 'Working files', `- ${link}: what I wrote to start the project`); });
+      return draft;
+    } catch (e) { this.log('fileDraft failed: ' + (e && e.stack || e)); return null; }
+  }
+  /** Drafts saved before 0.7.7 still wait in _Drafts: file each in its project's folder. */
+  async fileSavedDrafts() {
+    const dir = normalizePath(`${this.settings.projectsFolder}/_Drafts`) + '/', mc = this.app.metadataCache;
+    let n = 0;
+    for (const d of this.app.vault.getMarkdownFiles().filter(x => x.path.startsWith(dir))) {
+      const fm = (mc.getFileCache(d) || {}).frontmatter || {};
+      const m = /\[\[([^\]|]+)/.exec(String(fm.project || ''));
+      if (fm.status !== 'saved' || !m) continue;
+      const f = mc.getFirstLinkpathDest(m[1], d.path);
+      if (f && this.projectFolder(f) && await this.fileDraft(d, f)) n++;
+    }
+    if (n) this.log(`fileSavedDrafts: ${n} filed`);
+    return n;
   }
   /** The desks panel in the left sidebar, made the visible tab there. */
   async showNav(reveal) {
