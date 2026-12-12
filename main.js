@@ -1903,7 +1903,9 @@ class ProjectDeskView extends ItemView {
         if (!choice || choice.desk === deskId) return;
         await this.app.fileManager.processFrontMatter(f, x => { x.desk = choice.desk; });
         await new Promise(r => setTimeout(r, 300));
-        const to = await plugin.placeProject(f);
+        let to = null;
+        try { to = await plugin.placeProject(f); }
+        catch (e) { new Notice('The desk is changed, but the folder could not move: a file in it is open in another program. Close it and try again.', 15000); }
         await plugin.loadProjects(); plugin.refresh();
         new Notice(`Now on ${choice.desk ? plugin.deskName(choice.desk) : 'no desk'}${to ? ': ' + to : ''}`);
       }],
@@ -4456,10 +4458,16 @@ module.exports = class Core extends Plugin {
   async placeProjects() {
     if (this.placing) return; this.placing = true;
     let n = 0;
-    try { for (const p of this.projects()) if (await this.placeProject(p.file)) n++; }
-    catch (e) { this.log('placeProjects failed: ' + (e && e.stack || e)); }
-    finally { this.placing = false; }
+    const stuck = [];
+    try {
+      // one project at a time: a folder Windows will not rename (a file in it open in Word, say) is left for next time; the rest still move
+      for (const p of this.projects()) {
+        try { if (await this.placeProject(p.file)) n++; }
+        catch (e) { stuck.push(p.title); this.log(`placeProject failed for ${p.file.path}: ` + (e && e.stack || e)); }
+      }
+    } finally { this.placing = false; }
     if (n) { await this.loadProjects(); this.refresh(); new Notice(`Moved ${n} project${n === 1 ? '' : 's'} to ${n === 1 ? 'its desk' : 'their desks'} (in _Projects there).`); }
+    if (stuck.length) new Notice(`Could not move ${stuck.join(', ')} to ${stuck.length === 1 ? 'its desk' : 'their desks'}: a file in ${stuck.length === 1 ? 'that folder' : 'those folders'} is open in another program (Word, a PDF reader…). Close it, then reload Obsidian or use "move to desk…" on the project.`, 20000);
     return n;
   }
   /** Open a project: its desk if it has one, else its file. */

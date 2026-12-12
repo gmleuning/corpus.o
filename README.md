@@ -2,7 +2,11 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.7. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.7.8. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.8
+
+- Moving projects to their desks no longer stops at the first folder Windows refuses to rename (a file in it open in Word or a PDF reader). The others still move, and a notice names the project left behind; close the file and reload Obsidian, or use *move to desk…*, to move it.
 
 ## What changed in 0.7.7
 
