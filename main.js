@@ -1204,7 +1204,7 @@ class FolderSuggest extends obsidian.FuzzySuggestModal {
 
 /** A dropdown of the desks a project can sit on ('' = none, only in the projects list). */
 function deskDropdown(plugin, el, value, onChange) {
-  const s = new Setting(el).setName('Sits on which desk').setDesc('Its project shows on that desk. All projects are kept in ' + plugin.settings.projectsFolder + '.');
+  const s = new Setting(el).setName('Sits on which desk').setDesc('Its project shows on that desk and is kept in a _Projects folder there; on no desk, in ' + plugin.settings.projectsFolder + '.');
   s.addDropdown(d => { d.addOption('', 'No desk (projects list only)'); for (const c of plugin.deskChoices()) d.addOption(c.desk, c.label); d.setValue(value || ''); d.onChange(onChange); });
   return s;
 }
@@ -1236,7 +1236,7 @@ class NewProjectModal extends Modal {
   onOpen() {
     const plugin = this.plugin, c = this.contentEl;
     this.titleEl.setText('New project');
-    new Setting(c).setName('Name').setDesc('A short name; it becomes the folder in ' + plugin.settings.projectsFolder + '.')
+    new Setting(c).setName('Name').setDesc('A short name; it becomes the project\'s folder, in _Projects on its desk.')
       .addText(t => { t.inputEl.addClass('corpus-wide'); t.onChange(v => { this.name = v.trim(); }); setTimeout(() => t.inputEl.focus(), 30); });
     deskDropdown(plugin, c, this.desk, v => { this.desk = v; });
     const row = c.createDiv({ cls: 'corpus-btns corpus-project-btns' });
@@ -1262,13 +1262,13 @@ class ImportProjectModal extends Modal {
   onOpen() {
     const plugin = this.plugin, c = this.contentEl;
     this.titleEl.setText('Import a project folder');
-    c.createDiv({ cls: 'corpus-dim corpus-small', text: `The folder becomes a project with its own desk in ${plugin.settings.projectsFolder}. A vault folder is moved there (links are kept); a folder on this device is copied there. A note in it whose name ends in Desk becomes the desk page; otherwise one is made.` });
+    c.createDiv({ cls: 'corpus-dim corpus-small', text: `The folder becomes a project with its own desk, kept in a _Projects folder on the desk you choose. A vault folder is moved there (links are kept); a folder on this device is copied there. A note in it whose name ends in Desk becomes the desk page; otherwise one is made.` });
     const pickRow = c.createDiv({ cls: 'corpus-btns corpus-project-btns' });
     const what = c.createDiv({ cls: 'corpus-sub-h', text: 'No folder chosen yet.' });
     let nameInput;
     const chosen = (src, label, name) => { this.src = src; what.setText(label); if (nameInput && !nameInput.getValue()) { nameInput.setValue(name); this.name = name; } };
     pickRow.createEl('button', { cls: 'corpus-btn', text: 'A folder in the vault' }).onclick = () =>
-      new FolderSuggest(this.app, f => chosen({ kind: 'vault', folder: f }, 'Vault folder: ' + f.path, plainName(f.name)), f => f.path !== normalizePath(plugin.settings.projectsFolder), 'Which folder is the project?').open();
+      new FolderSuggest(this.app, f => chosen({ kind: 'vault', folder: f }, 'Vault folder: ' + f.path, plainName(f.name)), f => !plugin.isProjectRoot(f), 'Which folder is the project?').open();
     const inp = c.createEl('input', { type: 'file' }); inp.multiple = true; inp.style.display = 'none'; inp.webkitdirectory = true; inp.setAttribute('webkitdirectory', '');
     const inpFiles = c.createEl('input', { type: 'file' }); inpFiles.multiple = true; inpFiles.style.display = 'none';
     const fromDevice = i => () => {
@@ -1481,7 +1481,7 @@ class AreaDeskView extends ItemView {
     const root = this.app.vault.getAbstractFileByPath(normalizePath(path));
     const btns = el.createDiv({ cls: 'corpus-btns' });
     for (const c of (root && root.children || []).filter(c => c.children && !c.name.startsWith('_')).sort((a, b) => a.name.localeCompare(b.name))) {
-      let count = 0; obsidian.Vault.recurseChildren(c, f => { if (f instanceof TFile && f.extension === 'md') count++; });
+      let count = 0; obsidian.Vault.recurseChildren(c, f => { if (f instanceof TFile && f.extension === 'md' && !inProjectsPath(f.path)) count++; });
       const b = btns.createEl('button', { cls: 'corpus-btn', text: `${c.name}  ${count}` });
       b.onclick = () => onClick ? onClick(c) : this.plugin.reveal(c);
     }
@@ -1489,7 +1489,7 @@ class AreaDeskView extends ItemView {
   recent(el, prefix, n, skip) {
     const pre = normalizePath(prefix) + '/';
     const draft = f => { const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter; return fm && fm.type === 'project-draft'; };
-    const files = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(pre) && !(skip && skip(f)) && !draft(f)).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, n);
+    const files = this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(pre) && !inProjectsPath(f.path) && !(skip && skip(f)) && !draft(f)).sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, n);
     if (!files.length) el.createDiv({ cls: 'corpus-note', text: 'Nothing yet.' });
     for (const f of files) this.noteEntry(el, f, f.parent.path.slice(pre.length));
   }
@@ -1615,7 +1615,7 @@ class AreaDeskView extends ItemView {
     } else if (kind === 'research') {
       const dir = normalizePath(`${S.researchFolder}/${arg}`);
       startButtons(this, head, ['next', 'read'], { kind: 'research', folder: arg });
-      const notes = v.getMarkdownFiles().filter(f => f.path.startsWith(dir + '/')).sort((a, b) => b.stat.mtime - a.stat.mtime);
+      const notes = v.getMarkdownFiles().filter(f => f.path.startsWith(dir + '/') && !inProjectsPath(f.path)).sort((a, b) => b.stat.mtime - a.stat.mtime);
       left.createDiv({ cls: 'corpus-col-h', text: `${arg} · ${notes.length}` });
       for (const f of notes.slice(0, 80)) this.noteEntry(left, f, f.parent.path.slice(dir.length + 1));
       if (notes.length > 80) left.createDiv({ cls: 'corpus-col-foot', text: `and ${notes.length - 80} more in the folder` });
@@ -1675,6 +1675,9 @@ class AreaDeskView extends ItemView {
 
 // ================================================================ projects: a complex of tasks on a desk, kept in _Dome/_Projects
 const PROJECT_BLOCK = 'corpus-project';
+/** Projects live in a _Projects folder on their desk (2_Research/_Projects/<Title>/…); a path inside one. */
+const PROJECTS_DIR = '_Projects';
+const inProjectsPath = path => ('/' + path).includes('/' + PROJECTS_DIR + '/');
 /** "- [ ] `2026-12-10` task" (the date may also stand bare, or be absent) */
 function projectTasks(text) {
   const out = [];
@@ -1893,6 +1896,15 @@ class ProjectDeskView extends ItemView {
     const overdue = open.filter(t => t.due && daysUntil(t.due) < 0).length;
     if (overdue) facts.createSpan({ cls: 'corpus-over', text: ` · ${overdue} overdue` });
     yellowLinks(main, [['edit page', () => plugin.openFile(f, null, 'tab')], ['folder', () => plugin.reveal(f.parent)],
+      ['move to desk…', async () => {
+        const choice = await pick(this.app, [{ label: 'No desk', desk: '' }, ...plugin.deskChoices()], 'Which desk should this project sit on?');
+        if (!choice || choice.desk === deskId) return;
+        await this.app.fileManager.processFrontMatter(f, x => { x.desk = choice.desk; });
+        await new Promise(r => setTimeout(r, 300));
+        const to = await plugin.placeProject(f);
+        await plugin.loadProjects(); plugin.refresh();
+        new Notice(`Now on ${choice.desk ? plugin.deskName(choice.desk) : 'no desk'}${to ? ': ' + to : ''}`);
+      }],
       [status === 'done' ? 'reopen' : 'mark done', async () => { await this.app.fileManager.processFrontMatter(f, x => { x.status = status === 'done' ? 'active' : 'done'; }); setTimeout(() => plugin.refresh(), 300); }]]);
 
     // desk revision: a prompt to revise the project as a whole from now (aim, tasks and their dates, key questions and ideas,
@@ -3678,10 +3690,19 @@ module.exports = class Core extends Plugin {
     this.registerEvent(this.app.metadataCache.on('changed', f => { if (f.path.startsWith(normalizePath(this.settings.applicationsFolder + '/Current') + '/')) appsSoon(); }));
     this.registerEvent(this.app.vault.on('rename', f => { if (f.path.startsWith(normalizePath(this.settings.applicationsFolder + '/Current') + '/')) appsSoon(); }));
     this.registerEvent(this.app.vault.on('modify', f => this.stateSoon(f.path)));
+    // a project page whose desk: changed moves to that desk (after a pause, so a half-typed value moves nothing)
+    let placeT = null;
+    this.registerEvent(this.app.metadataCache.on('changed', f => {
+      if (!this.layoutReady || !this.inProjects(f)) return;
+      const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {}, d = String(fm.desk || '');
+      if (fm.type !== 'project' || (d && !this.deskChoices().some(c => c.desk === d))) return;
+      clearTimeout(placeT); placeT = setTimeout(() => this.placeProjects(), 2500);
+    }));
 
     this.app.workspace.onLayoutReady(async () => {
       this.layoutReady = true;
       await this.loadProjects();
+      setTimeout(() => this.placeProjects(), 5000);   // 0.7.6: projects move from _Dome/_Projects into their desks
       setTimeout(() => this.migrateEntryLinks().catch(e => this.log('massline link move failed: ' + (e && e.stack || e))), 3000);
       this.showNav();
       this.sizes = new Map(this.app.vault.getFiles().map(f => [f.path, f.stat.size]));
@@ -4054,8 +4075,7 @@ module.exports = class Core extends Plugin {
   }
   desks() { return this.app.workspace.getLeavesOfType(VIEW_DESK).map(l => l.view).filter(v => v instanceof DeskView); }
   refresh() {
-    const dir = normalizePath(this.settings.projectsFolder) + '/';
-    const stale = this.app.vault.getMarkdownFiles().some(f => f.path.startsWith(dir) && !(this.projectCache && this.projectCache.has(f.path + f.stat.mtime)));
+    const stale = this.app.vault.getMarkdownFiles().some(f => this.inProjects(f) && !(this.projectCache && this.projectCache.has(f.path + f.stat.mtime)));
     if (stale) return this.loadProjects().then(() => this.refresh());
     this.panels().forEach(v => v.render());
     this.desks().forEach(v => v.render());
@@ -4361,14 +4381,32 @@ module.exports = class Core extends Plugin {
   }
 
   // ------------------------------------------------------------ projects
+  /** A folder projects are kept in: the projects folder (projects on no desk), or a desk's _Projects folder. */
+  isProjectRoot(folder) { return !!folder && (folder.path === normalizePath(this.settings.projectsFolder) || folder.name === PROJECTS_DIR); }
+  /** The project root a file sits in (nearest), or null. */
+  projectRootOf(f) { for (let d = f && f.parent; d && d.path !== '/'; d = d.parent) if (this.isProjectRoot(d)) return d; return null; }
+  inProjects(f) { return inProjectsPath(f.path) || f.path.startsWith(normalizePath(this.settings.projectsFolder) + '/'); }
+  /** Where a desk keeps its projects: "<desk folder>/_Projects"; on no desk (or one that is gone), the projects folder. */
+  projectsRootFor(deskId) {
+    const [k, a] = String(deskId || '').split(':'), S = this.settings;
+    let base = null;
+    if (k === 'piece' && a && this.pieces.all().includes(a)) base = `${S.piecesFolder}/${a}`;
+    else if (k === 'sources') base = S.sourcesFolder;
+    else if (k === 'research' && !a) base = S.researchFolder;
+    else if (k === 'research' && this.app.vault.getAbstractFileByPath(normalizePath(`${S.researchFolder}/${a}`))) base = `${S.researchFolder}/${a}`;
+    else if (k === 'applications') base = S.applicationsFolder;
+    else if (k === 'action') base = S.actionFolder;
+    return normalizePath(base ? `${base}/${PROJECTS_DIR}` : S.projectsFolder);
+  }
   projects() {
-    const dir = normalizePath(this.settings.projectsFolder) + '/';
     const out = [];
     for (const f of this.app.vault.getMarkdownFiles()) {
-      if (!f.path.startsWith(dir)) continue;
+      if (!this.inProjects(f)) continue;
+      const root = this.projectRootOf(f);
+      if (!root) continue;
       const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
       if (fm.type && fm.type !== 'project') continue;
-      if (!fm.type && f.parent && f.parent.path + '/' !== dir) continue;   // a plain note inside a project's folder
+      if (!fm.type && f.parent !== root) continue;   // a plain note inside a project's folder
       const dl = String(fm.deadline || '').slice(0, 10);
       out.push({ file: f, title: String(fm.title || f.basename), desk: String(fm.desk || ''), status: String(fm.status || 'active'), deadline: /^\d{4}-\d{2}-\d{2}$/.test(dl) ? dl : '',
         massline: String(fm.massline || ''), tasks: projectTasks(this.projectText(f)), hasDesk: !!this.projectFolder(f) });
@@ -4377,8 +4415,35 @@ module.exports = class Core extends Plugin {
   }
   /** A project's own folder when it has a desk; null for a lone file in the projects folder. */
   projectFolder(f) {
-    const root = normalizePath(this.settings.projectsFolder);
-    return f && f.parent && f.path.startsWith(root + '/') && f.parent.path !== root ? f.parent : null;
+    const root = f && this.projectRootOf(f);
+    return root && f.parent !== root ? f.parent : null;
+  }
+  /**
+   * Keep a project's folder on its desk: when its desk: property names another desk, the folder moves to that desk's _Projects
+   * (links are kept). A lone project file is left where it is. Returns the new folder path, or null when nothing moved.
+   */
+  async placeProject(f) {
+    const folder = this.projectFolder(f);
+    if (!folder) return null;
+    const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
+    const want = this.projectsRootFor(String(fm.desk || ''));
+    if (folder.parent && folder.parent.path === want) return null;
+    await this.pieces.ensureFolder(want);
+    let dest = normalizePath(`${want}/${folder.name}`);
+    for (let i = 2; this.app.vault.getAbstractFileByPath(dest); i++) dest = normalizePath(`${want}/${folder.name} ${i}`);
+    this.log(`placeProject: ${folder.path} -> ${dest}`);
+    await this.app.fileManager.renameFile(folder, dest);
+    return dest;
+  }
+  /** Move every project folder to its desk (run once on start, and after a desk: property changes). */
+  async placeProjects() {
+    if (this.placing) return; this.placing = true;
+    let n = 0;
+    try { for (const p of this.projects()) if (await this.placeProject(p.file)) n++; }
+    catch (e) { this.log('placeProjects failed: ' + (e && e.stack || e)); }
+    finally { this.placing = false; }
+    if (n) { await this.loadProjects(); this.refresh(); new Notice(`Moved ${n} project${n === 1 ? '' : 's'} to ${n === 1 ? 'its desk' : 'their desks'} (in _Projects there).`); }
+    return n;
   }
   /** Open a project: its desk if it has one, else its file. */
   async openProject(f) {
@@ -4402,7 +4467,7 @@ module.exports = class Core extends Plugin {
     if (this.projectFolder(f)) return this.openProject(f);
     const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter || {};
     const title = String(fm.title || f.basename);
-    const dir = this.projectDir(title);
+    const dir = this.projectDir(title, String(fm.desk || ''));
     this.log('makeProjectDesk: folder ' + dir);
     await this.pieces.ensureFolder(dir);
     await this.app.vault.process(f, t => {
@@ -4423,15 +4488,15 @@ module.exports = class Core extends Plugin {
       `# ${title}`, '', '## Aim', '', aim || '', '', '## Tasks', '', '## Key questions', '', '## Key ideas', '', '## Working files', '', '## Notes', '', ''].join('\n');
   }
   /** A free folder for a project in the projects folder. */
-  projectDir(title) {
-    const root = normalizePath(this.settings.projectsFolder);
+  projectDir(title, deskId) {
+    const root = this.projectsRootFor(deskId);
     let dir = normalizePath(`${root}/${cleanName(title)}`);
     for (let i = 2; this.app.vault.getAbstractFileByPath(dir); i++) dir = normalizePath(`${root}/${cleanName(title)} ${i}`);
     return dir;
   }
   /** A new project made at once: its own folder in the projects folder, with an empty desk page. */
   async createProjectDesk(title, deskId) {
-    const dir = this.projectDir(title);
+    const dir = this.projectDir(title, deskId);
     await this.pieces.ensureFolder(dir);
     const f = await this.app.vault.create(normalizePath(`${dir}/${projectDeskFileName(title)}`), this.projectDeskText(title, deskId));
     await new Promise(r => setTimeout(r, 300));
@@ -4444,19 +4509,19 @@ module.exports = class Core extends Plugin {
    * A note at its top whose name ends in Desk (or that has type: project) becomes the desk page; else one is made.
    */
   async importProject(src, title, deskId) {
-    const v = this.app.vault, root = normalizePath(this.settings.projectsFolder);
+    const v = this.app.vault, root = this.projectsRootFor(deskId);
     await this.pieces.ensureFolder(root);
     let folder;
     if (src.kind === 'vault') {
       folder = src.folder;
-      if (!(folder.path + '/').startsWith(root + '/') || folder.parent.path !== root) {
+      if (!this.isProjectRoot(folder.parent)) {
         if ((root + '/').startsWith(folder.path + '/')) throw new Error('that folder holds the projects folder itself');
-        const dest = this.projectDir(title);
+        const dest = this.projectDir(title, deskId);
         await this.app.fileManager.renameFile(folder, dest);
         folder = v.getAbstractFileByPath(dest);
       }
     } else {
-      const dir = this.projectDir(title);
+      const dir = this.projectDir(title, deskId);
       await this.pieces.ensureFolder(dir);
       let n = 0;
       for (const file of src.files) {
@@ -4486,8 +4551,9 @@ module.exports = class Core extends Plugin {
       desk = await v.create(p, this.projectDeskText(title, deskId));
     }
     await new Promise(r => setTimeout(r, 300));
+    await this.placeProject(desk);
     await this.loadProjects(); this.refresh();
-    new Notice(`Imported as a project: ${folder.path}`);
+    new Notice(`Imported as a project: ${desk.parent.path}`);
     return desk;
   }
   /** A source note beside every PDF in a project's folder that has none (file: points to the PDF, so it opens side by side). */
@@ -4715,9 +4781,8 @@ module.exports = class Core extends Plugin {
   projectText(f) { return (this.projectCache && this.projectCache.get(f.path + f.stat.mtime)) || ''; }
   /** Read project files into a small cache (the desks draw synchronously). */
   async loadProjects() {
-    const dir = normalizePath(this.settings.projectsFolder) + '/';
     const cache = new Map();
-    for (const f of this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(dir))) cache.set(f.path + f.stat.mtime, await this.app.vault.cachedRead(f));
+    for (const f of this.app.vault.getMarkdownFiles().filter(f => this.inProjects(f))) cache.set(f.path + f.stat.mtime, await this.app.vault.cachedRead(f));
     this.projectCache = cache;
   }
   /** Where a desk keeps its notes: a piece's Notes folder, or the area's _Desk folder. */
@@ -4872,7 +4937,7 @@ module.exports = class Core extends Plugin {
     const root = normalizePath(this.settings.applicationsFolder) + '/';
     const out = [];
     for (const f of this.app.vault.getMarkdownFiles()) {
-      if (!f.path.startsWith(root)) continue;
+      if (!f.path.startsWith(root) || inProjectsPath(f.path)) continue;
       const fm = (this.app.metadataCache.getFileCache(f) || {}).frontmatter;
       if (!fm || !(fm.deadline || fm.institution)) continue;
       const rel = f.path.slice(root.length);
