@@ -5248,11 +5248,14 @@ module.exports = class Core extends Plugin {
       const finish = code => { if (!done) { done = true; res({ code, out, err }); } };
       let p;
       try { p = require('child_process').spawn(cmd, args, Object.assign({ windowsHide: true }, opts)); } catch (e) { return finish(-1, err = String(e && e.message || e)); }
-      const timer = setTimeout(() => { err += '\n(timed out)'; try { p.kill(); } catch (_) {} finish(-2); }, opts.timeout || 600000);
+      // on Windows p.kill() stops only the first process, and a child left behind keeps its files locked: end the whole tree
+      const killTree = () => { try { if (process.platform === 'win32') require('child_process').spawn('taskkill', ['/PID', String(p.pid), '/T', '/F'], { windowsHide: true }); else p.kill(); } catch (_) {} };
+      const timer = setTimeout(() => { err += '\n(timed out)'; killTree(); finish(-2); }, opts.timeout || 600000);
       p.stdout.on('data', d => out += d); p.stderr.on('data', d => err += d);
       p.on('error', e => { err += String(e && e.message || e); clearTimeout(timer); finish(-1); });
       p.on('close', code => { clearTimeout(timer); finish(code); });
-      if (input != null) { p.stdin.write(input); p.stdin.end(); }
+      if (input != null) p.stdin.write(input);
+      p.stdin.end();   // nothing waits on a prompt that no one will answer
     });
   }
   /** telbanger.ps1: fetch what the three groups said since the last run. */
@@ -5260,9 +5263,13 @@ module.exports = class Core extends Plugin {
     if (!DESKTOP) return { code: -1, err: 'Telegram is fetched on the laptop only.' };
     const path = require('path'), base = this.app.vault.adapter.getBasePath();
     const script = path.join(base, normalizePath(this.settings.telbangerScript));
+    // Telegram's session file takes one run at a time: a second run fails with "database is locked"
+    const ps = await this.telRun('powershell.exe', ['-NoProfile', '-Command',
+      "@(Get-CimInstance Win32_Process -Filter \"Name like 'python%' or Name like 'py.exe'\" | Where-Object { $_.CommandLine -match 'telbanger\\.py' }).Count"], { timeout: 20000 });
+    if (+String(ps.out).trim() > 0) { this.log('telbang: fetch skipped, a run is already going'); return { code: 1, err: 'telbanger is already running (from here or a terminal). Wait for it to finish, then fetch again.' }; }
     this.log('telbang: fetch ' + script);
     this.telCache = null;
-    const r = await this.telRun('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: path.dirname(script), timeout: 300000 });
+    const r = await this.telRun('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script], { cwd: path.dirname(script), timeout: 180000 });
     this.log(`telbang: fetch ended ${r.code} ${(r.out + r.err).trim().split('\n').slice(-3).join(' | ').slice(0, 300)}`);
     return r;
   }
