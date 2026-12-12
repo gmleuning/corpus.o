@@ -485,3 +485,5 @@ body.is-phone .corpus-dd-when { min-width: 0; }
 .corpus-nav-proj.corpus-nav-proj2 { padding-left: 30px; }
 .corpus-nav-retired { color: var(--text-faint); }
 .corpus-nav-h.corpus-click { cursor: pointer; }
+.corpus-nav-retired-h { margin-top: 4px; color: var(--text-faint); font-size: 11.5px; }
+.corpus-nav-todo::before { content: '✓ '; }

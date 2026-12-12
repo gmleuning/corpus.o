@@ -2,7 +2,12 @@
 
 corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
 
-Version 0.7.6. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.7.7. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## What changed in 0.7.7
+
+- **Retired desks** in the Desks panel now also lists done to-dos from the Action desk (ticked ones and those moved to Done, newest first), under the finished projects. A click opens the Action desk.
+- **Starting notes**: when you save a project from a draft, the draft is kept with the project. Its Submit and Save buttons and the instruction line are cut, it goes into the project's folder as *Starting notes*, and the project page links it under Working files, so you can always see what you first wrote. Drafts already saved are filed the same way the next time Obsidian starts.
 
 ## What changed in 0.7.6
 
