@@ -459,3 +459,17 @@ body.is-phone .corpus-dd-text { flex-basis: 70%; }
 body.is-phone .corpus-dl-row input.corpus-dl-when { width: 100%; }
 
 .corpus-task-text.corpus-click:hover { text-decoration: underline; }
+
+/* Daydesk: Telegram */
+.corpus-tel-acts { margin-left: auto; display: flex; gap: 12px; }
+.corpus-tel-busy { color: #8a6d00; }
+.corpus-tel-need { background: #fff7d6; border: 1px solid #f0d878; border-radius: 4px; padding: 6px 12px 4px; margin: 6px 0 10px; max-width: 760px; }
+.corpus-tel-need .corpus-dd-row { border-bottom-color: #f3e6b0; }
+.corpus-tel-need .corpus-dd-gh { color: #8a6d00; }
+.corpus-dd-when { flex: none; min-width: 8.5em; color: #555; font-size: 13px; font-variant-numeric: tabular-nums; }
+.corpus-tel-ask { flex: none; font-size: 11px; padding: 1px 7px; border-radius: 9px; background: #fff0b3; color: #8a6d00; border: 1px solid #f0d878; }
+.corpus-aaa button.corpus-tel-gem { flex: none; font-size: 12px; padding: 2px 10px; height: auto; }
+.corpus-tel-precis { margin-top: 10px; font-size: 13px; line-height: 1.5; color: #333; max-width: 760px; }
+.corpus-tel-g { margin-bottom: 6px; }
+.corpus-tel-gname { font-weight: 700; color: #111; }
+body.is-phone .corpus-dd-when { min-width: 0; }
