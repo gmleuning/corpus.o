@@ -1,8 +1,45 @@
 # corpus.o
 
-corpus.o, the writing desk plugin for Obsidian, built to run on both desktop and Android.
+corpus.o turns an Obsidian vault into a set of desks, one for each kind of work you do. It runs on both desktop and Android.
 
-Version 0.7.8. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.9.0. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+
+## Desks
+
+The first time you open corpus.o in a new vault, it asks which desks you want. Pick as many as you like; each gets a folder. *+ add a desk* in the Desks panel adds, renames, reorders or removes them later. Removing a desk never deletes its notes, and you can put it back.
+
+| Desk | What it is for |
+|---|---|
+| Sources | PDFs and source notes coming in |
+| Research | Reading and annotating, by topic |
+| Writing | Pieces with drafts, deadlines and the Write session |
+| Applications | One note for each application, by institution and deadline |
+| Grants | Funding: an eligibility checklist, your current documents, projects planned from the call |
+| Action | A dated to-do list and projects for everything else |
+| Coursework | All the classes you are taking. Each class is a project; add its syllabus and its sessions, readings and assignments go on the calendar |
+| Teaching | The same for courses you teach: preparation, assignments, grading, students |
+| Notes | Taking and annotating notes, and writing up meeting transcripts |
+| Sketches | One blank box to noodle in. It saves itself |
+| Fieldwork | Interviews and visits, with consent and transcripts kept track of |
+| Recipes | Recipes you can scale and change, with every earlier version kept |
+| Rolodox | People: contact details, birthdays, when you last spoke, what you owe them |
+
+There can be one each of Sources, Research, Writing, Applications and Grants in a vault, and any number of the others.
+
+**A desk of your own.** Fill in a short form (what you keep there, what you note about each thing, which dates matter), copy the prompt into any LLM, and paste its answer back. corpus.o checks the answer, shows you what it will make, and says what it left out.
+
+The desks never send anything to an LLM by themselves. Where one helps, they make a prompt for you to copy or open in Claude, and check the answer you paste.
+
+## What changed in 0.9.0
+
+- **Desk types and setup**, as above. A vault that already uses corpus.o keeps its desks, folders and settings.
+- **Desktop** is the new name of the main desk. Below the cadre and the calendar it has a column for each of your desks, with what is on it and what is due.
+- **Ingest a folder, planned with an LLM** (Desktop, Desks panel, any project desk; laptop only). Give a folder's location, say what it is and where it should go: a new project, one you have, a desk, or let the LLM suggest. corpus.o adds the folder's file tree and makes a prompt. The LLM asks you three questions, then gives you a script to paste into PowerShell and a list of anything only you can do. The prompt asks for a script that copies, never deletes or overwrites, and only prints its plan the first time. Read it before you run it. Only names, sizes and dates go into the prompt. The Sources desk keeps its own [Ingest a folder](#ingest-a-folder) for source notes and PDFs.
+- **Grants**: a desk for funding, with *Current Documents* that each application starts from and returns to.
+- **OCR queue** (laptop only): gives scanned PDFs searchable text and splits two-page scans. It needs Python with ocrmypdf, pikepdf, PyMuPDF and numpy, plus Tesseract; put `ocr_worker.py` and `ocr_hangul.py` beside `main.js`, and choose the Python in the settings.
+- **Projects** live in one `_Projects` folder at the top of the vault, with the number of their desk in front. Projects from an earlier version move there by themselves, with their links kept.
+- The Telegram section of the Daydesk is off unless you set *Telegram exports folder*. *Claude project for Tweak* and *Rules for the Gemini calendar prompt* are now settings.
+- **Time to note each day**: the one time the Daydesk asks for and gives to Claude with the plan can have any label you like (*Day started at*, *First coffee at*), or none.
 
 ## What changed in 0.7.8
 
@@ -117,10 +154,12 @@ All features work the same on the laptop. On a phone or tablet:
 |---|---|
 | Desks, Cadre, Massline, calendar, projects, project desks, Tomorrow, Help, What next / Write / Read, timer, capture, inbox, piece panel | Works |
 | Ask Claude, Tweak, the prompt buttons | Opens `https://claude.ai/new?q=…` instead of `claude://…`, and the prompt is still copied to the clipboard. Whether Android hands this to the Claude app or the browser is untested |
-| Backup to Google Drive | Hidden. Renames made on the phone are still journaled, so the laptop's next backup replays them, provided `data.json` syncs |
+| Backup | Hidden. Renames made on the phone are still journaled, so the laptop's next backup replays them, provided `data.json` syncs |
 | Desk scripts (Scripts menu, Scripts box, review, new sources) | Hidden |
 | Ingest a folder | Works, and is the phone's way to bring in files (see below). Shown as `ingest` on the desk and `Ingest a folder` on the Sources desk |
 | Export to Word (Pandoc) | Hidden |
+| Desks of every kind, adding a desk, syllabuses, transcripts, recipes, Sketches | Works |
+| Ingest a folder planned with an LLM; OCR queue | Hidden or off |
 | Global capture key (Ctrl+Alt+N) | Off |
 | Layout | Phone styles at the end of `styles.css`: one column, smaller top bar |
 

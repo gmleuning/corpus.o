@@ -5,7 +5,7 @@ CORE is the home install (~/Documents/CORE/.obsidian/plugins/core, id `core`); c
 the obsidian:// handler, the log path in error filters, the wordmark and the name in messages.
 
     python tools/core.py install          repo -> CORE build, written into the home plugin folder (old files kept as .bak)
-    python tools/core.py pull              home CORE -> corpus.o names, written over this repo's main.js and styles.css
+    python tools/core.py pull              home CORE -> corpus.o names, written over this repo's main.js and styles.css; the OCR programs are copied
     python tools/core.py to-core IN OUT    convert one file (main.js or styles.css) to CORE names
     python tools/core.py to-corpus IN OUT  convert one file to corpus.o names
 """
@@ -81,6 +81,7 @@ def install():
 def pull():
     wr(os.path.join(REPO, 'main.js'), to_corpus(rd(os.path.join(HOME, 'main.js'))))
     wr(os.path.join(REPO, 'styles.css'), to_corpus(rd(os.path.join(HOME, 'styles.css')), css=True))
+    for name in ('ocr_worker.py', 'ocr_hangul.py'): shutil.copy2(os.path.join(HOME, name), os.path.join(REPO, name))
     print('CORE pulled into the repo with corpus.o names; check the diff before releasing.')
 
 
