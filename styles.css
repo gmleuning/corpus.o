@@ -539,10 +539,13 @@ body.is-phone .corpus-dd-when { min-width: 0; }
 .corpus-one-line { white-space: nowrap; }
 
 /* sketches */
-.corpus-aaa .corpus-pad { width: 100%; min-height: 55vh; padding: 18px 20px; font-family: Georgia, "Times New Roman", serif; font-size: 17px; line-height: 1.6; background: #fffef8; color: #111; border: 1px solid #e2dfd2; border-radius: 4px; box-shadow: none; resize: vertical; }
+.corpus-aaa .corpus-pad { width: 100%; min-height: 36vh; max-height: 80vh; field-sizing: content; padding: 18px 20px; font-family: Georgia, "Times New Roman", serif; font-size: 17px; line-height: 1.6; background: #fffef8; color: #111; border: 1px solid #e2dfd2; border-radius: 4px; box-shadow: none; resize: vertical; }
 .corpus-aaa .corpus-pad:focus { border-color: #bbb48f; box-shadow: none; }
 .corpus-aaa .corpus-pad::placeholder { color: #a8a48f; font-style: italic; }
+.corpus-aaa .corpus-pad ~ .corpus-col-h { margin-top: 30px; }
 .corpus-sketch-old { font-family: Georgia, "Times New Roman", serif; font-size: 14.5px; line-height: 1.55; color: #333; white-space: pre-wrap; overflow-wrap: anywhere; border-left: 3px solid #e2dfd2; padding: 2px 0 2px 14px; margin: 0 0 6px; }
+
+.corpus-sketch-lines { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; white-space: pre-line; overflow-wrap: anywhere; color: #333; font-size: 13px; line-height: 1.45; margin: 1px 0 2px; }
 
 /* setting up */
 .corpus-setup { max-width: 1000px !important; }
@@ -565,4 +568,4 @@ body.is-phone .corpus-dd-when { min-width: 0; }
 .corpus-setup-bar > span { flex: 1; color: #555; font-size: 13px; }
 body.is-phone .corpus-field { grid-template-columns: minmax(0, 1fr); gap: 3px; }
 body.is-phone .corpus-deskcols { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 16px; }
-body.is-phone .corpus-aaa .corpus-pad { min-height: 45vh; font-size: 16px; }
+body.is-phone .corpus-aaa .corpus-pad { min-height: 32vh; font-size: 16px; }

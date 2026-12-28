@@ -2,7 +2,7 @@
 
 corpus.o turns an Obsidian vault into a set of desks, one for each kind of work you do. It runs on both desktop and Android.
 
-Version 0.9.0. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
+Version 0.9.1. CORE (plugin id `core`) is the home build of the same plugin; it is published as corpus.o because another community plugin already uses the id `core`. `tools/core.py` converts between the two.
 
 ## Desks
 
@@ -19,7 +19,7 @@ The first time you open corpus.o in a new vault, it asks which desks you want. P
 | Coursework | All the classes you are taking. Each class is a project; add its syllabus and its sessions, readings and assignments go on the calendar |
 | Teaching | The same for courses you teach: preparation, assignments, grading, students |
 | Notes | Taking and annotating notes, and writing up meeting transcripts |
-| Sketches | One blank box to noodle in. It saves itself |
+| Sketches | Notes and spare thoughts, and pre-projects waiting to move to another desk. The box saves whatever you type |
 | Fieldwork | Interviews and visits, with consent and transcripts kept track of |
 | Recipes | Recipes you can scale and change, with every earlier version kept |
 | Rolodox | People: contact details, birthdays, when you last spoke, what you owe them |
@@ -29,6 +29,14 @@ There can be one each of Sources, Research, Writing, Applications and Grants in 
 **A desk of your own.** Fill in a short form (what you keep there, what you note about each thing, which dates matter), copy the prompt into any LLM, and paste its answer back. corpus.o checks the answer, shows you what it will make, and says what it left out.
 
 The desks never send anything to an LLM by themselves. Where one helps, they make a prompt for you to copy or open in Claude, and check the answer you paste.
+
+## What changed in 0.9.1
+
+**Sketches** is now a place to keep things as well as a box to write in.
+
+- **Recent notes**, on the right: every note in the desk's folder, newest first, each with a few lines of its text. Search them, *keep going* on one in the box, or *move to…* a project or another desk.
+- **Pre-projects**, under the box: projects that don't have a desk of their own yet. Start one or import a folder; *move to desk…* sends it on when it is ready, and its folder goes with it.
+- The box opens plain, without a writing prompt. *a spark* still gives you one when you ask.
 
 ## What changed in 0.9.0
 

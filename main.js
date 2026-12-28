@@ -1822,7 +1822,7 @@ function projectTasks(text) {
 }
 
 /** A project on a desk, shown at the top of the desk's left column. */
-function projectEntry(view, el, p) {
+function projectEntry(view, el, p, waiting) {
   const plugin = view.plugin;
   const e = el.createDiv({ cls: 'corpus-entry corpus-click corpus-project' });
   const t = e.createDiv({ cls: 'corpus-entry-t' });
@@ -1832,7 +1832,8 @@ function projectEntry(view, el, p) {
   t.createSpan({ cls: 'corpus-entry-by', text: ` ${done} of ${p.tasks.length} done` });
   const next = open.filter(x => x.due).sort((a, b) => a.due.localeCompare(b.due))[0] || open[0];
   const facts = [p.deadline ? `deadline ${p.deadline} (${daysUntil(p.deadline) >= 0 ? 'in ' + daysUntil(p.deadline) + ' days' : -daysUntil(p.deadline) + ' days ago'})` : '', next ? `next: ${next.text}${next.due ? ' · ' + next.due : ''}` : (p.tasks.length ? 'all tasks done' : 'no tasks yet')].filter(Boolean).join(' · ');
-  e.createDiv({ cls: 'corpus-entry-d', text: facts });
+  const line = e.createDiv({ cls: 'corpus-entry-d', text: facts });
+  if (waiting) line.createEl('a', { cls: 'corpus-grey-link corpus-side-by-side', text: 'move to desk…' }).onclick = ev => { ev.stopPropagation(); plugin.chooseProjectDesk(p.file, p.desk); };
   if (!p.hasDesk) { const mk = t.createEl('a', { cls: 'corpus-grey-link corpus-make-desk', text: 'make desk' }); mk.addEventListener('click', ev => { ev.stopPropagation(); ev.preventDefault(); plugin.log('make desk link clicked'); plugin.makeProjectDesk(p.file); }, true); }
   e.onclick = () => plugin.openProject(p.file);
 }
@@ -1848,7 +1849,7 @@ function projectsSection(view, el, deskId) {
   const imp = h.createEl('a', { cls: 'corpus-grey-link', text: '+ import folder' });
   imp.onclick = ev => { ev.stopPropagation(); new ImportProjectModal(view.app, plugin, deskId).open(); };
   if (!list.length) el.createDiv({ cls: 'corpus-note', text: `No ${pr.many} on this desk.` });
-  for (const p of list.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'))) projectEntry(view, el, p);
+  for (const p of list.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999'))) projectEntry(view, el, p, pr.waiting);
 }
 
 
@@ -2015,9 +2016,9 @@ const DESK_TYPES = [
         fields: [{ key: 'kind', label: 'Kind', type: 'choice', choices: ['note', 'annotation', 'meeting', 'lecture', 'idea'] }, { key: 'date', label: 'Date', type: 'date', show: true },
           { key: 'about', label: 'About', show: true }, { key: 'people', label: 'People', type: 'list', show: true }] }] },
     project: { one: 'project', many: 'projects', sections: ['What the notes say'] } },
-  { id: 'sketches', name: 'Sketches', about: 'A blank box for noodling. Type whatever comes and it saves itself; nothing here has to turn into anything.', pad: true,
-    spec: { fits: 'riffing, trying out lines, seeing whether a sketch wants to be something' },
-    project: { one: 'project', many: 'projects' } },
+  { id: 'sketches', name: 'Sketches', about: 'Notes and spare thoughts, kept together, and pre-projects waiting to move to another desk. The box saves whatever you type.', pad: true,
+    spec: { fits: 'riffing, trying out lines, going back over spare notes, deciding where a pre-project belongs' },
+    project: { one: 'pre-project', many: 'pre-projects', waiting: true } },
   { id: 'fieldwork', name: 'Fieldwork', about: 'Visits, interviews and recordings, with consent, transcripts and follow-ups in view.',
     spec: { fits: 'arranging a visit, asking for consent, preparing questions, transcribing, sending a transcript back, following up with someone',
       records: [
@@ -2781,17 +2782,7 @@ class ProjectDeskView extends ItemView {
     const overdue = counted.filter(t => !t.done).filter(t => t.due && daysUntil(t.due) < 0).length;
     if (overdue) facts.createSpan({ cls: 'corpus-over', text: ` · ${overdue} overdue` });
     yellowLinks(main, [['edit page', () => plugin.openFile(f, null, 'tab')], ['folder', () => plugin.reveal(f.parent)],
-      ['move to desk…', async () => {
-        const choice = await pick(this.app, [{ label: 'No desk', desk: '' }, ...plugin.deskChoices()], 'Which desk should this project sit on?');
-        if (!choice || choice.desk === deskId) return;
-        await this.app.fileManager.processFrontMatter(f, x => { x.desk = choice.desk; });
-        await new Promise(r => setTimeout(r, 300));
-        let to = null;
-        try { to = await plugin.placeProject(f); }
-        catch (e) { new Notice('The desk is changed, but the folder could not move: a file in it is open in another program. Close it and try again.', 15000); }
-        await plugin.loadProjects(); plugin.refresh();
-        new Notice(`Now on ${choice.desk ? plugin.deskName(choice.desk) : 'no desk'}${to ? ': ' + to : ''}`);
-      }],
+      ['move to desk…', () => plugin.chooseProjectDesk(f, deskId)],
       [status === 'done' ? 'reopen' : 'mark done', async () => { await this.app.fileManager.processFrontMatter(f, x => { x.status = status === 'done' ? 'active' : 'done'; }); setTimeout(() => plugin.refresh(), 300); }]]);
 
     // desk revision: a prompt to revise the project as a whole from now (aim, tasks and their dates, key questions and ideas,
@@ -4406,51 +4397,68 @@ async function describedDesk(view, d, head, left, right) {
   view.recent(right, folder, 10, f => f.path === page.path);
 }
 
-// ---------------------------------------------------------------- sketches: a box to noodle in
-const SPARKS = ['Start in the middle of a sentence.', 'Describe something badly, on purpose.', 'What did you nearly say today?', 'A list of ten things. The last three are the interesting ones.', 'Explain it to someone who is leaving in one minute.',
+// ---------------------------------------------------------------- sketches: notes and spare thoughts, and projects waiting to move elsewhere
+const SPARKS = ['Start in the middle of a sentence.', 'What did you nearly say today?', 'A list of ten things. The last three are the interesting ones.', 'Explain it to someone who is leaving in one minute.',
   'Write the footnote first.', 'Two things that have nothing to do with each other. Yet.', 'Argue for the side you don\'t believe.', 'The title of something you will never write, then its first line.', 'Something overheard, then what they really meant.',
   'What is this room for?', 'Begin with "The trouble with".', 'Rename five ordinary things.', 'Say the obvious thing. Then say what is wrong with it.', 'A letter you won\'t send.', 'Keep going until it gets silly, then keep going.'];
 const sketchTitle = text => { const l = String(text || '').replace(/^---\n[\s\S]*?\n---\n?/, '').split('\n').map(x => x.replace(/^[#>\-*\s]+/, '').trim()).find(Boolean) || 'Blank'; return l.length > 70 ? l.slice(0, 70).replace(/\s+\S*$/, '') + '…' : l; };
+/** A note as the Sketches desk lists it: a sketch goes by its first line, a note someone named by its name; then a few lines of its text. */
+function sketchNote(name, text) {
+  const L = String(text || '').slice(0, 4000).replace(/^---\n[\s\S]*?\n---(?:\n|$)/, '').split('\n')
+    .map(l => unlink(l.replace(/!\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g, '')).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?)/, '').replace(/\*\*|__|==|~~|`/g, '').trim())
+    .filter(l => /[\p{L}\p{N}]/u.test(l));
+  let title = name;
+  if (/^Sketch \d{4}-\d{2}-\d{2} \d{4}( \d+)?$/.test(name)) {
+    title = sketchTitle(L[0]); const cut = title.replace(/…$/, '');
+    if (cut !== title && L[0].startsWith(cut)) L[0] = '…' + L[0].slice(cut.length).trim(); else L.shift();
+  } else if (L[0] && L[0].toLowerCase() === name.toLowerCase()) L.shift();
+  return { title, lines: L.slice(0, 6).join('\n').slice(0, 400) };
+}
+const RECENT_NOTES = 20;
 async function sketchDesk(view, d, head, left, right) {
-  const plugin = view.plugin, app = view.app, v = app.vault, folder = plugin.deskFolder(d), pad = view.pad && view.pad.d.id === d.id ? view.pad : (view.pad = new SketchPad(plugin, d)); pad.d = d;
+  const plugin = view.plugin, app = view.app, v = app.vault, pad = view.pad && view.pad.d.id === d.id ? view.pad : (view.pad = new SketchPad(plugin, d)); pad.d = d;
   yellowLinks(head, [['new sketch', async () => { await pad.clear(); view.render(); }], ['a spark', () => { pad.spark = SPARKS[(SPARKS.indexOf(pad.spark) + 1 + Math.floor(Math.random() * (SPARKS.length - 1))) % SPARKS.length]; if (pad.el) { pad.el.placeholder = pad.spark; pad.el.focus(); } if (pad.text) new Notice(pad.spark, 8000); }],
     ['riff on it', async () => { await pad.flush(); if (!pad.text.trim()) return new Notice('Write something first; anything will do.'); new Notice(await plugin.toClaude(riffPrompt(pad.text)), 8000); }]]);
   await pad.mount(left);
-  const pre = normalizePath(folder) + '/', files = v.getMarkdownFiles().filter(f => f.path.startsWith(pre) && !inProjectsPath(f.path)).sort((a, b) => b.stat.mtime - a.stat.mtime), all = [];
-  for (const f of files.slice(0, 400)) all.push({ f, text: (await v.cachedRead(f)).replace(/\r\n/g, '\n') });
+  projectsSection(view, left, d.id);
+  const files = plugin.sketchNotes(d), all = [];
+  for (const f of files.slice(0, 400)) { const text = (await v.cachedRead(f)).replace(/\r\n/g, '\n'); all.push({ f, text, ...sketchNote(f.basename, text) }); }
   const links = (line, x) => {
     const a = (t, fn) => { line.createEl('a', { cls: 'corpus-grey-link corpus-side-by-side', text: t }).onclick = ev => { ev.stopPropagation(); fn(); }; };
     a('keep going', async () => { await pad.load(x.f); view.render(); });
     a('move to…', async () => { if (pad.path === x.f.path) await pad.flush(); await plugin.moveSketch(x.f, x.text); });
   };
-  const old = all.filter(x => x.f.path !== pad.path && x.text.trim());
-  if (old.length > 2) {
+  const old = all.slice(RECENT_NOTES).filter(x => x.f.path !== pad.path && x.text.trim());   // only what the recent notes no longer show
+  if (old.length) {
     let one = old.find(x => x.f.path === view.oldOne); if (!one) { one = old[Math.floor(Math.random() * old.length)]; view.oldOne = one.f.path; }
-    const h = right.createDiv({ cls: 'corpus-col-h corpus-projects-h' }); h.createSpan({ text: 'An old one' });
+    const h = left.createDiv({ cls: 'corpus-col-h corpus-projects-h' }); h.createSpan({ text: 'An old one' });
     h.createEl('a', { cls: 'corpus-grey-link', text: 'another' }).onclick = () => { view.oldOne = null; view.render(); };
-    const b = right.createDiv({ cls: 'corpus-sketch-old corpus-click', text: one.text.trim().slice(0, 700) + (one.text.trim().length > 700 ? '…' : '') }); b.onclick = () => plugin.openFile(one.f, null, 'tab');
-    links(right.createDiv({ cls: 'corpus-entry-d' }), one);
+    const b = left.createDiv({ cls: 'corpus-sketch-old corpus-click', text: one.text.trim().slice(0, 700) + (one.text.trim().length > 700 ? '…' : '') }); b.onclick = () => plugin.openFile(one.f, null, 'tab');
+    links(left.createDiv({ cls: 'corpus-entry-d' }), one);
   }
-  right.createDiv({ cls: 'corpus-col-h', text: `Sketches · ${files.length}` });
-  if (!files.length) right.createDiv({ cls: 'corpus-note', text: 'None yet.' });
+  right.createDiv({ cls: 'corpus-col-h', text: `Recent notes · ${files.length}` });
+  if (!files.length) right.createDiv({ cls: 'corpus-note', text: 'None yet. What you type in the box is kept here.' });
   const box = createDiv(), draw = () => {
-    box.empty(); const q = (view.findSketch || '').toLowerCase().trim(), list = q ? all.filter(x => x.text.toLowerCase().includes(q)) : all;
-    for (const x of list.slice(0, 60)) { const e = view.entry(box, sketchTitle(x.text), '', `${agoText(x.f.stat.mtime)} · ${plural(wordCount(x.text), 'word')}`, () => plugin.openFile(x.f, null, 'tab')); e.addClass('corpus-entry-small'); links(e.querySelector('.corpus-entry-d'), x); }
-    if (list.length > 60) box.createDiv({ cls: 'corpus-col-foot', text: `and ${list.length - 60} more` });
+    box.empty(); const q = (view.findSketch || '').toLowerCase().trim(), list = q ? all.filter(x => (x.title + '\n' + x.text).toLowerCase().includes(q)) : all, room = view.sketchRoom || RECENT_NOTES;
+    for (const x of list.slice(0, room)) {
+      const e = view.entry(box, x.title, '', `${agoText(x.f.stat.mtime)} · ${plural(wordCount(x.text), 'word')}`, () => plugin.openFile(x.f, null, 'tab')); e.addClass('corpus-entry-small');
+      const line = e.querySelector('.corpus-entry-d'); links(line, x);
+      if (x.lines) e.insertBefore(createDiv({ cls: 'corpus-sketch-lines', text: x.lines }), line);
+    }
+    if (list.length > room) { const m = box.createDiv({ cls: 'corpus-col-foot' }); m.appendText(`and ${list.length - room} more · `); m.createEl('a', { cls: 'corpus-grey-link', text: 'show more' }).onclick = () => { view.sketchRoom = room + RECENT_NOTES; draw(); }; }
   };
-  if (files.length > 8) { const s = right.createEl('input', { type: 'text', cls: 'corpus-find', attr: { placeholder: 'Find in sketches…' } }); s.value = view.findSketch || ''; s.oninput = () => { view.findSketch = s.value; draw(); }; }
+  if (files.length > 8) { const s = right.createEl('input', { type: 'text', cls: 'corpus-find', attr: { placeholder: 'Find in notes…' } }); s.value = view.findSketch || ''; s.oninput = () => { view.findSketch = s.value; draw(); }; }
   right.appendChild(box); draw();
-  if (plugin.projects().some(p => p.desk === d.id && p.status !== 'done')) projectsSection(view, right, d.id);
 }
 const riffPrompt = text => ['Below is something I was noodling with. Riff on it. Don\'t correct it, tidy it, summarise it or tell me whether it is good.', 'Give me five short riffs that each take it somewhere I wouldn\'t have gone: one funnier, one stranger, one plainer, one that turns it round, and one that picks the single best phrase and runs with it. Then one question that would keep me writing.', '', text.trim(), ''].join('\n');
 /** The box itself. It saves a moment after you stop typing, to one note per sketch, and never writes over a note that changed somewhere else. */
 class SketchPad {
-  constructor(plugin, d) { this.plugin = plugin; this.d = d; this.path = null; this.text = ''; this.saved = ''; this.spark = SPARKS[Math.floor(Math.random() * SPARKS.length)]; this.queue = Promise.resolve(); }
+  constructor(plugin, d) { this.plugin = plugin; this.d = d; this.path = null; this.text = ''; this.saved = ''; this.spark = ''; this.queue = Promise.resolve(); }
   async mount(el) {
     const f = this.path && this.plugin.app.vault.getAbstractFileByPath(this.path);
     if (this.path && !(f instanceof TFile)) { this.path = null; if (this.text === this.saved) this.text = ''; this.saved = ''; }   // deleted or moved away: only unsaved words stay in the box, for a new note
     else if (f && this.text === this.saved) { this.text = this.saved = (await this.plugin.app.vault.read(f)).replace(/\r\n/g, '\n'); }
-    const t = el.createEl('textarea', { cls: 'corpus-pad', attr: { placeholder: this.spark, 'aria-label': 'Sketch' } }); t.value = this.text;
+    const t = el.createEl('textarea', { cls: 'corpus-pad', attr: { placeholder: this.spark || 'A note, a line, a spare thought…', 'aria-label': 'Sketch' } }); t.value = this.text;
     const say = el.createDiv({ cls: 'corpus-box-sub' }), here = () => { this.el = t; this.say = say; }; here(); this.tell();
     t.onfocus = here;
     t.oninput = () => { here(); this.text = t.value; this.tell(); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 900); };
@@ -4472,7 +4480,7 @@ class SketchPad {
     let p = `${dir}/Sketch ${stamp()}.md`; for (let i = 2; v.getAbstractFileByPath(p); i++) p = `${dir}/Sketch ${stamp()} ${i}.md`;
     await v.create(p, text); this.path = p; this.saved = text; this.tell();
   }
-  async clear() { await this.flush(); if (this.text !== this.saved && this.text.trim()) return; this.path = null; this.text = this.saved = ''; }
+  async clear() { await this.flush(); if (this.text !== this.saved && this.text.trim()) return; this.path = null; this.text = this.saved = this.spark = ''; }
   async load(f) { await this.clear(); if (this.text) return; this.path = f.path; this.text = this.saved = (await this.plugin.app.vault.read(f)).replace(/\r\n/g, '\n'); }
 }
 
@@ -6471,10 +6479,12 @@ module.exports = class Core extends Plugin {
     if (view.pad) await view.pad.clear();
     await view.render(); if (view.pad && view.pad.el) view.pad.el.focus();
   }
+  /** The notes on a Sketches desk, newest first; its projects' files are left out. */
+  sketchNotes(d) { const pre = this.deskFolder(d) + '/'; return this.app.vault.getMarkdownFiles().filter(f => f.path.startsWith(pre) && !this.inProjects(f)).sort((a, b) => b.stat.mtime - a.stat.mtime); }
   /** Take a sketch somewhere it might grow: a desk's notes or a project's folder. */
   async moveSketch(f, text) {
     const c = await pick(this.app, [...this.projects().filter(p => p.hasDesk && p.status !== 'done').map(p => ({ label: 'Project: ' + p.title, p })), ...this.deskChoices()], 'Move it where?'); if (!c) return;
-    const dir = c.p ? c.p.file.parent.path : await this.deskNotesFolder(c.desk), name = fileTitle(sketchTitle(text).replace(/…$/, '')) || f.basename;
+    const dir = c.p ? c.p.file.parent.path : await this.deskNotesFolder(c.desk), name = fileTitle(sketchNote(f.basename, text.replace(/\r\n/g, '\n')).title.replace(/…$/, '')) || f.basename;
     if (dir === f.parent.path) return;
     let to = normalizePath(`${dir}/${name}.md`); for (let i = 2; this.app.vault.getAbstractFileByPath(to); i++) to = normalizePath(`${dir}/${name} ${i}.md`);
     await this.app.fileManager.renameFile(f, to); new Notice('Moved to ' + to); this.refresh();
@@ -6556,8 +6566,8 @@ module.exports = class Core extends Plugin {
       const a = this.applications().filter(x => !x.finished).sort((x, y) => (x.deadline || '9999').localeCompare(y.deadline || '9999'));
       out.push({ h: a.length ? 'Open' : '', rows: a.slice(0, 8).map(x => ({ t: x.institution, sub: x.deadline ? x.deadline.slice(5) : '', late: !!x.deadline && daysUntil(x.deadline) < 0, go: () => this.openFile(x.file, null, 'tab') })), more: Math.max(0, a.length - 8) });
     } else if (d.type === 'sketches') {
-      const pre = this.deskFolder(d) + '/', fs = v.getMarkdownFiles().filter(f => f.path.startsWith(pre)).sort((a, b) => b.stat.mtime - a.stat.mtime), rows = [{ t: 'noodle', go: () => this.openAreaDesk(d.id) }];
-      for (const f of fs.slice(0, 4)) rows.push({ t: sketchTitle((await v.cachedRead(f)).replace(/\r\n/g, '\n')), go: () => this.openFile(f, null, 'tab') });
+      const fs = this.sketchNotes(d), rows = [{ t: 'noodle', go: () => this.openAreaDesk(d.id) }];
+      for (const f of fs.slice(0, 4)) rows.push({ t: sketchNote(f.basename, (await v.cachedRead(f)).replace(/\r\n/g, '\n')).title, go: () => this.openFile(f, null, 'tab') });
       out.push({ rows, more: Math.max(0, fs.length - 4) });
     }
     if (this.isDescribed(d) && d.type !== 'sketches') out.push({ rows: this.deskShape(d).records.map(k => ({ t: upFirst(k.many), sub: String(this.records(d, k).length), go: () => this.openAreaDesk(d.id) })) });
@@ -6623,6 +6633,21 @@ module.exports = class Core extends Plugin {
     this.log(`placeProject: ${folder.path} -> ${dest}`);
     await this.app.fileManager.renameFile(folder, dest);
     return dest;
+  }
+  /** Ask which desk a project should sit on, and move it there. */
+  async chooseProjectDesk(f, now) {
+    const choice = await pick(this.app, [{ label: 'No desk', desk: '' }, ...this.deskChoices()], 'Which desk should this project sit on?');
+    if (choice && choice.desk !== now) await this.moveProject(f, choice.desk);
+  }
+  /** Put a project on a desk: its desk: property changes, and its folder takes that desk's number. */
+  async moveProject(f, deskId) {
+    await this.app.fileManager.processFrontMatter(f, x => { x.desk = deskId; });
+    await new Promise(r => setTimeout(r, 300));
+    let to = null;
+    try { to = await this.placeProject(f); }
+    catch (e) { new Notice('The desk is changed, but the folder could not move: a file in it is open in another program. Close it and try again.', 15000); }
+    await this.loadProjects(); this.refresh();
+    new Notice(`Now on ${deskId ? this.deskName(deskId) : 'no desk'}${to ? ': ' + to : ''}`);
   }
   /** Put every project folder in the projects folder under its desk's number (run on start, and after a desk: property changes). */
   async placeProjects() {
@@ -8864,5 +8889,5 @@ module.exports = class Core extends Plugin {
 
 module.exports.__test = { parseConcepts, countTerm, currentPosition, openTasks, bodyLines, daysUntil, parseDue, parseName, citeAuthor,
   DESK_TYPES, CLASSIC_DESKS, DESK_FORM, deskPrompt, parseDeskAnswer, fullSpec, parseYearly, yearlyText, yearlyOn, nextYearly, readField, sortRecords, attentionOf, touchState, sessionLines, syllabusPrompt, parseSyllabus, mergeSyllabus,
-  cleanTranscript, transcriptPrompt, parseWriteUp, scaleLine, changeRecipe, recordText, recordPrompt, parseRecordAnswer, scanTree, treeText, ingestPrompt, sketchTitle, retireDone,
+  cleanTranscript, transcriptPrompt, parseWriteUp, scaleLine, changeRecipe, recordText, recordPrompt, parseRecordAnswer, scanTree, treeText, ingestPrompt, sketchTitle, sketchNote, retireDone,
   sentencesOf, lcsDiff, sentenceFlags, paragraphFlags, errorListPatterns, masslineParse, masslineMarkdown, pomodoroDates, splitParas };
